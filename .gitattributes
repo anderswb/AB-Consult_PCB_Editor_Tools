@@ -1,0 +1,7 @@
+* text=auto
+*.il text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.cfg text eol=lf
+*.json text eol=lf
+tests/fixtures/**/reference/**/*.txt text eol=crlf

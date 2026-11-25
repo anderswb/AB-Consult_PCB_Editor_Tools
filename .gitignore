@@ -1,0 +1,67 @@
+# Proprietary test fixtures (board folders, .brd files, overrides, reference outputs)
+tests/fixtures/*
+!tests/fixtures/README.md
+
+# Cadence Allegro / OrCAD X design binaries & locks
+*.brd
+*.BRD
+*.brd,[0-9]*
+*.dra
+*.psm
+*.bsm
+*.osm
+*.fsm
+*.ssm
+*.pad
+*.mdd
+*.sav
+*.SAV
+*.lck
+*.LCK
+*.tag
+master.tag
+
+# Cadence journals, logs, simulation & version backups
+*.jrl
+*.jrl,[0-9]*
+*.log
+*.log,[0-9]*
+*.log~
+*.dml
+*.iml
+signoise.run/
+*,[0-9]
+*,[0-9][0-9]
+
+# Cadence generated manufacturing outputs & local runtime config
+*.art
+*.art,[0-9]*
+*.drl
+*.drl,[0-9]*
+*.rou
+*.rou,[0-9]*
+art_param.txt
+nc_param.txt
+nc_tools_auto.txt
+ncroutebits_auto.txt
+output/
+pcbenv/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Agent scratch state, OS & editor files
+.agents/teamwork/
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
