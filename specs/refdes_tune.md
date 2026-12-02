@@ -77,9 +77,15 @@ Applied automatically whenever a RefDes text object is updated:
 - Always mirrors text on the **Bottom** side (`isMirrored = t` for Bottom components, `isMirrored = nil` for Top components). No UI toggle is exposed.
 
 ### 4.2 Rotate Text (`rotate`, default `t`)
-Two rotation strategies (mutually exclusive radio choice):
+Two rotation strategies (mutually exclusive radio choice, with **`Follow angle`** listed first as the default):
 
-1. **`Calculate longest side`** (`"longest_side"`, default):
+1. **`Follow angle (non-orthogonal)`** (`"sym_angle"`, **default**):
+   - Designed for both orthogonal and angled/radially placed components (e.g., `30°`, `45°`, `120°`, `170°`, `210°`).
+   - Computes the component's longest outline axis angle in board coordinates, aligned with `abc_assembly_check`'s full `180°` upright readable half-plane so every label is upright and produces `0` rotation errors:
+     - **TOP**: normalizes axis angle modulo `180°` into `[0°, 180°)`. Angles in `[0°, 135°]` stay as-is (`0°..90°` = OK, `>90°..135°` = WARN); `(135°, 180°)` flips by `+180°` to `(315°, 360°)` (`-45°..0°` = WARN, upright).
+     - **BOTTOM**: mirror-image — normalizes modulo `180°` into `[180°, 360°)` (treating `0°` as `360°`). Angles in `[225°, 360°]` (and `0°`) stay as-is (`270°..360°/0°` = OK, `225°..<270°` = WARN); `(180°, 225°)` flips by `-180°` to `(0°, 45°)` (`WARN`, upright when viewed from the bottom).
+
+2. **`Longest side (orthogonal)`** (`"longest_side"`):
    - Uses the symbol-local oriented `PACKAGE GEOMETRY/ASSEMBLY_*` bounding box width/height transformed into board coordinates to determine whether the component's longest side runs predominantly **horizontal** or **vertical** (for square/circular outlines where `|W - H| <= 0.01 mm`, defaults to **horizontal**).
    - Assigns the configured orthogonal angle:
      | Side & Orientation | Default | Allowed Options |
@@ -88,14 +94,11 @@ Two rotation strategies (mutually exclusive radio choice):
      | **TOP vertical** | `90°` | `90°`, `270°` |
      | **BOTTOM horizontal** | `0°` | `0°`, `180°` |
      | **BOTTOM vertical** | `270°` | `90°`, `270°` |
-   - *Horizontal preference on large parts*: When both `Rotate Text` (`longest_side` or `sym_angle`) and `Fit Text` are enabled and the initial rotation is non-horizontal, the tool first determines the largest fitting candidate block at the initial angle, then checks whether that **exact same largest block** also fits cleanly at the horizontal angle (`top_horiz_deg` / `bot_horiz_deg`, i.e., `0°`) without clamping or introducing internal-line overlap. If so, it prefers the horizontal angle for better readability (e.g., large capacitors, connectors, and BGAs such as `C34`, `C35`, `J10`, `J6`, `U13`).
    - *Alignment with `abc_assembly_check`*: Default angles (`Top: 0° / 90°`, `Bottom: 0° / 270°`) fall inside `abc_assembly_check`'s **OK** rotation ranges (`Top: 0°..90°`, `Bottom: 270°..360° / 0°`).
 
-2. **`Follow component angle (non-orthogonal)`** (`"sym_angle"`):
-   - Designed for angled or radially placed components (e.g., `30°`, `45°`, `120°`, `210°`).
-   - Computes the component's longest outline axis angle in board coordinates, aligned with `abc_assembly_check` readability rules so every angle stays in `OK`/`WARN` whenever possible and never renders upside-down:
-     - **TOP**: normalizes axis angle modulo `180°` into `[0°, 180°)`. Angles in `[0°, 135°]` stay as-is (`0°..90°` = OK, `>90°..135°` = WARN in `abc_assembly_check`); only the unavoidable `(135°, 180°)` wedge flips by `+180°` to `(315°, 360°)` (`-45°..0°`) to remain upright.
-     - **BOTTOM**: mirror-image — normalizes modulo `180°` into `[180°, 360°)` (treating `0°` as `360°`). Angles in `[225°, 360°]` (and `0°`) stay as-is (`270°..360°/0°` = OK, `225°..<270°` = WARN in `abc_assembly_check`); only the unavoidable `(180°, 225°)` wedge flips by `-180°` to `(0°, 45°)` to remain upright when viewed from the bottom.
+- **Horizontal preference on large parts** (applies to `Longest side` and to **orthogonal** `0°/90°/180°/270°` symbols within `0.1°` in `Follow angle` mode):
+  - **Priority 1 = largest size**: finds the largest fitting candidate block at the initial angle.
+  - **Priority 2 = horizontal (`0°`) if equally clean**: when the initial angle is non-horizontal and the **exact same largest block** also fits cleanly at the horizontal angle (`top_horiz_deg` / `bot_horiz_deg`, i.e., `0°`) without clamping or introducing internal-line overlap, prefers the horizontal angle (e.g., `C34`, `C35`, `J10`, `J6`, `U13`, `SW1`). Non-orthogonal angled components (e.g., `C64` at `170°`) stay aligned with their component body in `Follow angle` mode.
 
 - **Pivot behavior when `Center Text` is unchecked**:
   - When `Rotate Text` (or `Fit Text`) runs with `Center Text` **disabled**, the tool pivots around the **current visual center of the text** (midpoint of `text->bBox`) rather than the text's bottom-baseline `xy` origin, so labels rotate and resize cleanly in place without swinging away from their current position.
@@ -242,11 +245,12 @@ abcRefdesTuneRun(
        (tbMinId nil)           ; int (nil = saved)
        (tbMaxId nil)           ; int (nil = saved)
        (marginPct nil)         ; float 0.0..45.0 % per side (nil = saved)
+       (highlightIssues 'saved); t | nil | 'saved
        (interactive nil)       ; nil = headless/console only
 )
 ```
 - **Return value**: `t` on success (including warnings such as clamped or skipped symbols); `nil` on missing design, invalid arguments, or zero matching candidate text blocks when `fit` is enabled.
-- **Diagnostics**: records `abcGetLastResult("refdes_tune")` (`tool="refdes_tune"`, `ok`, `status`, `outputDir=nil`, `stem=nil`, `generatedFiles=nil`, `warnings`, `errors`, `details` including `processedCount`, `updatedCount`, `skippedCount`, `clampedCount`, `candidateBlocks`, `skippedRefdes`, `clampedRefdes`).
+- **Diagnostics**: records `abcGetLastResult("refdes_tune")` (`tool="refdes_tune"`, `ok`, `status`, `outputDir=nil`, `stem=nil`, `generatedFiles=nil`, `warnings`, `errors`, `details` including `processedCount`, `updatedCount`, `skippedCount`, `clampedCount`, `nudgedCount`, `overlapCount`, `highlightedSkippedCount`, `highlightedVerifyCount`, `candidateBlocks`, `skippedRefdes`, `clampedRefdes`, `nudgedRefdes`, `overlapRefdes`).
 
 ---
 
@@ -254,17 +258,16 @@ abcRefdesTuneRun(
 
 - **Static validator**: `python .agents/skills/cadence-skill-23-1/scripts/check_skill.py`
 - **Unit & wiring tests (`--unit-only`)**:
-  - `TestRefdesTuneWiring`: verifies `ab_consult_init.il` load order, `AB-Consult → Tools → RefDes Tune` menu registration, `specs/refdes_tune.md`, `[refdes_tune]` settings keys, and `abc_refdes_tune` CLI registration.
+  - `TestRefdesTuneWiring`: verifies `ab_consult_init.il` load order, `AB-Consult → Tools → RefDes Tune` menu registration, `specs/refdes_tune.md`, `[refdes_tune]` settings keys, Options panel controls (`GROUP "Center / Fit"`, `GROUP "Batch"`, `auto_setup_btn`, `opt_highlight`, `Save` / `Done`), and `abc_refdes_tune` CLI registration.
 - **Live Allegro 23.1 fixture tests (`TestAllegroRefdesTuneFixtures`)**:
-  - Provisions `ASM_AUTO_*` text blocks in ID range `10..16` on a temp copy of the fixture board.
-  - **Rotate (`longest_side`)**: verifies horizontal/vertical Top (`0°`/`90°`) and Bottom (`0°`/`270°`) parts, plus custom angle overrides and in-place pivot around visual center when `center=nil`.
-  - **Rotate (`sym_angle`)**: verifies non-orthogonal rotated parts (`45°`, `135°`, `150°`, `210°`, `315°`) follow component axis while honoring `abc_assembly_check` Top `[0°..135°]` / Bottom `[225°..360°]` ranges and flipping only the unavoidable `135°..180°` / `180°..225°` wedges.
-  - **Center**: verifies visual centering inside oriented `PACKAGE GEOMETRY/ASSEMBLY_*` bounding boxes (compensating for `-height/2` baseline), plus non-zero `dxMm`, `dyMm`, and `offsetCorrMm`.
-  - **Fit**: verifies largest fitting `ASM_AUTO_*` block is chosen respecting `clearanceMm`, non-matching blocks outside `10..16` or prefix are ignored, and tiny outlines clamp to the smallest candidate with a warning.
+  - **Auto Setup**: runs `abcRefdesTuneAutoSetupBlocks(?interactive nil)` and verifies `ASM_AUTO_00..06` (`0.10..1.00 mm`) Consolas-matched metrics (`height`, `width`, `charSpace`, `lineSpace`, `photoWidth`).
+  - **Planar face detection & outline-width deduction**: verifies `U20` (4 open lines + Pin-1 circle), `SW1` (body + T-junction levers), `D6` (4 open body lines + T-junction leads), open-path fallback, and `outlineWidth` deduction (`C39`).
+  - **Rotate (`longest_side`, `sym_angle`, & horizontal preference)**: verifies orthogonal Top/Bottom angles, custom overrides, in-place visual-center pivot when `center=nil`, non-orthogonal readability (`0°/45°/90°/135°/150°/210°/315°`), horizontal preference on large vertical parts (`C35`, `J6`, `U13`, `SW1` → `0°` at `tb#16`, narrow `D14` → `90°`), and angled component alignment (`C64` → `350°`).
+  - **Center & Auto-Nudge**: verifies cap-height optical centering (`xy == obb->center - (H/2)*up`) on Top and Bottom, `dxMm`/`dyMm`/`offsetCorrMm`, and internal-line overlap avoidance on `J16`, `MH1`, and `MH3` while clear-center parts stay untouched.
+  - **Fit & Highlighting**: verifies largest fitting `ASM_AUTO_*` block respecting `marginPct`, small-outline clamping (`marginPct=45.0`), decoy block exclusion (`#9`), Red/Yellow `axlCustomColorObject` highlighting (excluding side-filtered symbols), and clearing prior symbol/component highlights.
   - **`FIXED` handling**: verifies RefDes text on a `FIXED` symbol **is** tuned, while a `FIXED` RefDes text object **is** skipped with a warning.
-  - **Side filter & Mirror**: verifies `sideFilter` (`both` / `top` / `bottom`) and `mirrorMode` (`bottom` vs. `none`).
-  - **Compatibility with `abc_assembly_check`**: verifies that tuned Top/Bottom RefDes labels pass `abcAssemblyCheckRun(?interactive nil)` for Rules #3 (`ASM_*` block name) and #4 (rotation).
-  - **Persistence & Idempotency**: verifies `[refdes_tune]` round-trip in `"ABC_SETTINGS"`, invalid CLI rejection, and Pass-2 re-run idempotency.
+  - **Compatibility with `abc_assembly_check`**: verifies tuned Top/Bottom RefDes labels pass `abcAssemblyCheckRun(?interactive nil)` for Rules #3 (`ASM_*` block name) and #4 (rotation).
+  - **Persistence & Idempotency**: verifies `[refdes_tune]` round-trip in `"ABC_SETTINGS"`, `Save` / `Auto Setup` survival across `Oops` / `Cancel`, invalid CLI rejection, and Pass-2 re-run idempotency.
 
 ---
 

@@ -44,6 +44,7 @@ Inserted before **Help** (skipping Symbol Editor and `-nographic`):
     - **Generate Assembly Drawing PDF...** (`abc_assembly_pdf`)
   - **Tools**
     - **Assembly Drawing Check** (`abc_assembly_check`)
+    - **RefDes Tune** (`abc_refdes_tune`)
   - **Developer**
     - **Print Settings** (`abc_print_settings`)
     - **Reset Settings** (`abc_reset_settings`)
@@ -72,6 +73,7 @@ All AB-Consult tool and package settings are persisted **inside the `.brd` file 
 | `[ipc356]` | `prefix`, `output_dir`, `format`, `ignore_backdrill`, `ignore_wirebond`, `export_embedded` | Format & flags honored by Production Package. |
 | `[pnp]` | `prefix`, `output_dir`, `origin_mode` | `origin_mode` (`symbol` / `bodyCenter`) honored by Production Package. |
 | `[assembly_pdf]` | `prefix`, `output_dir`, `include_top`, `include_bot`, `paper_size`, `orientation`, `scale_mode`, `scale_factor`, `open_after` | Page setup & side selection honored by Production Package (`open_after` is always suppressed during orchestrated runs). |
+| `[refdes_tune]` | `side_filter`, `rotate`, `center`, `fit`, `dx_mm`, `dy_mm`, `rot_mode`, `top_horiz_deg`, `top_vert_deg`, `bot_horiz_deg`, `bot_vert_deg`, `offset_corr_mm`, `tb_prefix`, `tb_min_id`, `tb_max_id`, `margin_pct`, `highlight_issues` | Standalone interactive/batch settings for **AB-Consult → Tools → RefDes Tune** ([refdes_tune.md](refdes_tune.md)). |
 
 ### Relative Output Directory Normalization
 - Whenever `output_dir` is saved in `"ABC_SETTINGS"`, `_abcToRelativeOutputDir(dirPath brdDir)` converts it to a forward-slash path relative to `<brd_dir>` (e.g., `"output"`, `"release/revA"`, `"../outputs"`).
