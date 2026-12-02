@@ -58,6 +58,7 @@ abConsultToolFiles = list(
   "tools/abc_assembly_pdf.il"
   "tools/abc_production_package.il"
   "tools/abc_assembly_check.il"
+  "tools/abc_refdes_tune.il"
 )
 
 procedure( abConsultLoadAll()

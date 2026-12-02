@@ -21,6 +21,7 @@ _abConsultOutputMenuItems = '(
 
 _abConsultToolsMenuItems = '(
     ("Assembly Drawing Check" "abc_assembly_check")
+    ("RefDes Tune" "abc_refdes_tune")
 )
 
 _abConsultDevMenuItems = '(

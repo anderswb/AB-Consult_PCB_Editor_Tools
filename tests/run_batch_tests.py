@@ -4721,13 +4721,18 @@ class TestAllegroAssemblyCheckFixtures(unittest.TestCase):
       _abcAsmClassifyRotation(135.5 nil) == 'error &&
       _abcAsmClassifyRotation(180.0 nil) == 'error &&
       _abcAsmClassifyRotation(270.0 nil) == 'error &&
-      _abcAsmClassifyRotation(359.0 nil) == 'error &&
+      _abcAsmClassifyRotation(314.5 nil) == 'error &&
+      _abcAsmClassifyRotation(315.0 nil) == 'warn &&
+      _abcAsmClassifyRotation(359.0 nil) == 'warn &&
       _abcAsmClassifyRotation(0.0 t) == 'ok &&
       _abcAsmClassifyRotation(360.0 t) == 'ok &&
       _abcAsmClassifyRotation(270.0 t) == 'ok &&
       _abcAsmClassifyRotation(315.0 t) == 'ok &&
       _abcAsmClassifyRotation(269.5 t) == 'warn &&
       _abcAsmClassifyRotation(225.0 t) == 'warn &&
+      _abcAsmClassifyRotation(25.0 t) == 'warn &&
+      _abcAsmClassifyRotation(45.0 t) == 'warn &&
+      _abcAsmClassifyRotation(45.5 t) == 'error &&
       _abcAsmClassifyRotation(224.5 t) == 'error &&
       _abcAsmClassifyRotation(90.0 t) == 'error &&
       _abcAsmClassifyRotation(180.0 t) == 'error
@@ -4855,9 +4860,724 @@ class TestAllegroAssemblyCheckFixtures(unittest.TestCase):
             self.assertLess(idx_tools, idx_dev)
             self.assertIn("Assembly Drawing Check", menu_dump)
             self.assertIn("abc_assembly_check", menu_dump)
+            self.assertIn("RefDes Tune", menu_dump)
+            self.assertIn("abc_refdes_tune", menu_dump)
         finally:
             if _CONFIG.keep_temp:
                 print(f"[keep-temp] asmchk: {tmp_dir}")
+            elif tmp_mgr is not None:
+                tmp_mgr.cleanup()
+
+
+class TestRefdesTuneWiring(unittest.TestCase):
+    def test_package_wiring_for_refdes_tune(self) -> None:
+        il_path = REPO_ROOT / "tools" / "abc_refdes_tune.il"
+        spec_path = REPO_ROOT / "specs" / "refdes_tune.md"
+        self.assertTrue(il_path.is_file(), f"Missing SKILL file: {il_path}")
+        self.assertTrue(spec_path.is_file(), f"Missing spec file: {spec_path}")
+
+        init_text = (REPO_ROOT / "ab_consult_init.il").read_text(encoding="utf-8")
+        menu_text = (REPO_ROOT / "ab_consult_menu.il").read_text(encoding="utf-8")
+        il_text = il_path.read_text(encoding="utf-8")
+
+        idx_common = init_text.find("tools/abc_common.il")
+        idx_rdt = init_text.find("tools/abc_refdes_tune.il")
+        self.assertNotEqual(idx_common, -1)
+        self.assertNotEqual(idx_rdt, -1)
+        self.assertLess(idx_common, idx_rdt)
+
+        self.assertIn("_abConsultToolsMenuItems", menu_text)
+        self.assertIn("RefDes Tune", menu_text)
+        self.assertIn("abc_refdes_tune", menu_text)
+
+        self.assertIn("procedure( abcRefdesTuneRun(", il_text)
+        self.assertIn("procedure( abcRefdesTuneAutoSetupBlocks(", il_text)
+        self.assertIn("procedure( abcRefdesTuneCmd(", il_text)
+        self.assertIn('"abc_refdes_tune"', il_text)
+        self.assertIn("axlCmdRegister(", il_text)
+        self.assertIn("axlMiniStatusLoad(", il_text)
+        self.assertIn('GROUP \\"Center / Fit\\"', il_text)
+        self.assertIn('GROUP \\"Batch\\"', il_text)
+        self.assertNotIn('GROUP \\"Target\\"', il_text)
+        self.assertNotIn('GROUP \\"Mirror\\"', il_text)
+        self.assertNotIn("mirror_mode", il_text)
+        self.assertNotIn("clearance_mm", il_text)
+        self.assertIn("FIELD auto_setup_btn", il_text)
+        self.assertIn("FIELD opt_highlight", il_text)
+        self.assertIn('MENUBUTTON \\"Save\\"', il_text)
+        self.assertIn('MENUBUTTON \\"Done\\"', il_text)
+        self.assertIn('_abcRecordLastResult("refdes_tune"', il_text)
+        self.assertIn('_abcRdtSettingsSection = "refdes_tune"', il_text)
+
+        for key in (
+            "side_filter",
+            "rotate",
+            "center",
+            "fit",
+            "dx_mm",
+            "dy_mm",
+            "rot_mode",
+            "top_horiz_deg",
+            "top_vert_deg",
+            "bot_horiz_deg",
+            "bot_vert_deg",
+            "offset_corr_mm",
+            "tb_prefix",
+            "tb_min_id",
+            "tb_max_id",
+            "margin_pct",
+            "highlight_issues",
+        ):
+            self.assertIn(f'"{key}"', il_text, f"Missing [refdes_tune] setting key: {key}")
+
+
+class TestAllegroRefdesTuneFixtures(unittest.TestCase):
+    def _skip_unless_ready(self) -> Tuple[str, pathlib.Path]:
+        if _CONFIG.unit_only:
+            self.skipTest("--unit-only specified")
+        allegro_exe = resolve_allegro_exe(_CONFIG.allegro_exe)
+        if not allegro_exe:
+            self.skipTest("Allegro executable not found (pass --allegro or set ALLEGRO_EXE)")
+        src_brd = _discover_primary_brd()
+        if src_brd is None or not src_brd.is_file():
+            self.skipTest("No local fixture board found under tests/fixtures")
+        return allegro_exe, src_brd
+
+    def test_refdes_tune_end_to_end(self) -> None:
+        allegro_exe, src_brd = self._skip_unless_ready()
+        tmp_mgr = None if _CONFIG.keep_temp else tempfile.TemporaryDirectory(prefix="abc_rdt_")
+        tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="abc_rdt_") if tmp_mgr is None else tmp_mgr.name)
+        try:
+            brd_copy = tmp_dir / src_brd.name
+            shutil.copy2(src_brd, brd_copy)
+            report_path = tmp_dir / "rdt_report.txt"
+            menu_dump_path = tmp_dir / "rdt_menu.men"
+            helper_il = tmp_dir / "rdt_test.il"
+
+            helper_il.write_text(
+                f"""procedure( _rdtTestFindRefText(sym)
+  let( (lay found)
+    lay = if( sym->isMirrored then "REF DES/ASSEMBLY_BOTTOM" else "REF DES/ASSEMBLY_TOP" )
+    found = nil
+    foreach( ch sym->children
+      when( !found && ch->objType == "text" && stringp(ch->layer) && upperCase(ch->layer) == lay
+        found = ch
+      )
+    )
+    found
+  )
+)
+
+procedure( abcTestRefdesTune()
+  let( (p design id param sizes sz
+        topHorizSym topVertSym botHorizSym botVertSym fixedSym
+        sym obb isHoriz txt
+        rNoMatch dNoMatch
+        rAll dAll detAll rAsmChk dAsmChk detAsmChk
+        rPass2 snap1 snap2 idemOk
+        rOvr tTH tTV tBH tBV
+        rPiv oldCtr newCtr pivOk
+        symAngTests
+        rCtr1 xy1 h1 rCtr2 xy2 dxOk dyOk offOk
+        rFitSmall tbSmall rFitBig tbBig rClamp dClamp
+        rFixSym fixSymOk rFixTxt dFixTxt fixTxtRotBefore fixTxtRotAfter fixTxtOk
+        rSideTop dSideTop rSideBot dSideBot
+        rMirNone mirNoneOk
+        saveOk loadedCfg persistOk
+        rBatch rBad1 rBad2
+        menuIns1 menuIns2)
+    p = outfile("{_skill_quote(report_path.as_posix())}" "w")
+    design = axlDBGetDesign()
+
+    ; 0. Provision ASM_AUTO_00..ASM_AUTO_06 via abcRefdesTuneAutoSetupBlocks (0.10..1.00 mm Consolas-matched)
+    let( (rAuto autoOk idx expName expH expW expCs expLs expPw actName)
+      rAuto = abcRefdesTuneAutoSetupBlocks(?interactive nil)
+      autoOk = rAuto
+      for( idx 0 6
+        id = 10 + idx
+        param = axlGetParam(sprintf(nil "paramTextBlock:%d" id))
+        expName = sprintf(nil "ASM_AUTO_%02d" idx)
+        actName = _abcRdtResolveBlockName(id param)
+        expH  = 0.10 * expt(1.00 / 0.10 float(idx) / 6.0)
+        expW  = expH / 1.3
+        expCs = expW / 8.0
+        expLs = 1.3 * expH
+        expPw = expW / 6.0
+        unless( param && actName == expName &&
+                abs(float(param->height) - expH) < 0.002 &&
+                abs(float(param->width) - expW) < 0.002 &&
+                abs(float(param->charSpace) - expCs) < 0.002 &&
+                abs(float(param->lineSpace) - expLs) < 0.002 &&
+                abs(float(param->photoWidth) - expPw) < 0.002
+          autoOk = nil
+        )
+      )
+      fprintf(p "AUTO_SETUP_OK\\t%L\\n" autoOk)
+    )
+    ; 0b. Planar minimal-face body detection (U20, SW1, D6 SOT-23, open-segment fallback) + outlineWidth deduction (C39)
+    let( (u20Sym u20Obb sw1Sym sw1Obb d6Sym d6Obb openSym openObb
+          mkLine mkUPath cands obbNoW obbWithW pickNoW pickWithW)
+      mkLine = lambda((x1 y1 x2 y2 @optional (w 0.10))
+        list(nil 'objType "path" 'layer "PACKAGE GEOMETRY/ASSEMBLY_TOP"
+          'segments list(list(nil 'width w 'startEnd list(list(x1 y1) list(x2 y2))))))
+      mkUPath = lambda((pts @optional (w 0.10))
+        let( (segs cur)
+          segs = nil
+          cur = pts
+          while( cdr(cur)
+            segs = cons(list(nil 'width w 'startEnd list(car(cur) cadr(cur))) segs)
+            cur = cdr(cur)
+          )
+          list(nil 'objType "path" 'layer "PACKAGE GEOMETRY/ASSEMBLY_TOP" 'segments reverse(segs))
+        ))
+
+      ; U20 pattern: 4 separate open body lines (10x6 mm centered at (5,3)) + Pin-1 circle (r=0.5 mm) inside corner
+      u20Sym = list(nil 'xy list(0.0 0.0) 'rotation 0.0 'children list(
+        funcall(mkLine 0.0 0.0 10.0 0.0)
+        funcall(mkLine 10.0 0.0 10.0 6.0)
+        funcall(mkLine 10.0 6.0 0.0 6.0)
+        funcall(mkLine 0.0 6.0 0.0 0.0)
+        list(nil 'objType "path" 'layer "PACKAGE GEOMETRY/ASSEMBLY_TOP"
+          'segments list(list(nil 'isCircle t 'xy list(1.5 4.5) 'radius 0.5 'width 0.10)))
+      ))
+      u20Obb = _abcRdtComputeOutlineObb(u20Sym "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+
+      ; SW1 pattern: main switch body (6x6 mm at [-3..3, -3..3]) + T-junction top lever (1.5x8 mm) + T-junction bottom actuator (3.5x5 mm)
+      sw1Sym = list(nil 'xy list(0.0 0.0) 'rotation 0.0 'children list(
+        funcall(mkLine -3.0 -3.0 3.0 -3.0)
+        funcall(mkLine 3.0 -3.0 3.0 3.0)
+        funcall(mkLine 3.0 3.0 -3.0 3.0)
+        funcall(mkLine -3.0 3.0 -3.0 -3.0)
+        funcall(mkUPath list(list(-0.75 3.0) list(-0.75 11.0) list(0.75 11.0) list(0.75 3.0)))
+        funcall(mkUPath list(list(-1.75 -3.0) list(-1.75 -8.0) list(1.75 -8.0) list(1.75 -3.0)))
+      ))
+      sw1Obb = _abcRdtComputeOutlineObb(sw1Sym "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+
+      ; D6 SOT-23 pattern: 2.9x1.3 mm body (4 separate open lines) + 3 protruding T-junction lead U-paths
+      d6Sym = list(nil 'xy list(0.0 0.0) 'rotation 0.0 'children list(
+        funcall(mkLine -1.45 -0.65 1.45 -0.65)
+        funcall(mkLine 1.45 -0.65 1.45 0.65)
+        funcall(mkLine 1.45 0.65 -1.45 0.65)
+        funcall(mkLine -1.45 0.65 -1.45 -0.65)
+        funcall(mkUPath list(list(-1.15 -0.65) list(-1.15 -1.25) list(-0.75 -1.25) list(-0.75 -0.65)))
+        funcall(mkUPath list(list(0.75 -0.65) list(0.75 -1.25) list(1.15 -1.25) list(1.15 -0.65)))
+        funcall(mkUPath list(list(-0.20 0.65) list(-0.20 1.25) list(0.20 1.25) list(0.20 0.65)))
+      ))
+      d6Obb = _abcRdtComputeOutlineObb(d6Sym "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+
+      ; Open-segment fallback (2 parallel open lines, zero bounded faces)
+      openSym = list(nil 'xy list(0.0 0.0) 'rotation 0.0 'children list(
+        funcall(mkLine 0.0 0.0 6.0 0.0)
+        funcall(mkLine 0.0 3.0 6.0 3.0)
+      ))
+      openObb = _abcRdtComputeOutlineObb(openSym "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+
+      fprintf(p "PLANAR_FACES_OK\\t%L\\n"
+        (u20Obb && sw1Obb && d6Obb && openObb &&
+         abs(u20Obb->localW - 10.0) < 0.01 && abs(u20Obb->localH - 6.0) < 0.01 &&
+         abs(car(u20Obb->center) - 5.0) < 0.01 && abs(cadr(u20Obb->center) - 3.0) < 0.01 &&
+         abs(u20Obb->outlineWidth - 0.10) < 0.005 &&
+         abs(sw1Obb->localW - 6.0) < 0.01 && abs(sw1Obb->localH - 6.0) < 0.01 &&
+         abs(car(sw1Obb->center) - 0.0) < 0.01 && abs(cadr(sw1Obb->center) - 0.0) < 0.01 &&
+         abs(d6Obb->localW - 2.9) < 0.01 && abs(d6Obb->localH - 1.3) < 0.01 &&
+         abs(car(d6Obb->center) - 0.0) < 0.01 && abs(cadr(d6Obb->center) - 0.0) < 0.01 &&
+         abs(openObb->localW - 6.0) < 0.01 && abs(openObb->localH - 3.0) < 0.01))
+
+      ; C39 outline-width deduction: 0.10 mm outlineWidth reduces clearHt/clearLen before marginPct
+      cands = _abcRdtCollectCandidateBlocks("ASM_AUTO_" 10 16)
+      ; Block 12 has height~0.215, photoWidth~0.028 => textHt~0.243. With marginPct=15% (scale=0.70):
+      ; localH=0.38 => no width: availHt=0.266 (fits #12); outlineWidth=0.10 => clearHt=0.28, availHt=0.196 (steps down to #11)
+      obbNoW   = list(nil 'center list(0.0 0.0) 'localW 2.0 'localH 0.38 'thetaDeg 0.0 'outlineWidth 0.0)
+      obbWithW = list(nil 'center list(0.0 0.0) 'localW 2.0 'localH 0.38 'thetaDeg 0.0 'outlineWidth 0.10)
+      pickNoW   = car(_abcRdtPickFittingBlock("C39" obbNoW   0.0 15.0 cands))
+      pickWithW = car(_abcRdtPickFittingBlock("C39" obbWithW 0.0 15.0 cands))
+      fprintf(p "OUTLINE_WIDTH_OK\\t%L\\n" (pickNoW && pickWithW && pickNoW->id > pickWithW->id))
+    )
+    ; Decoy block outside 10..16 with matching prefix
+    when( isCallable('axlDBTextBlockSetName)
+      axlDBTextBlockSetName(9 "ASM_AUTO_OUTSIDE")
+    )
+
+    ; 1. Zero-match prefix error check
+    rNoMatch = abcRefdesTuneRun(?tbPrefix "NO_SUCH_PREFIX_" ?fit t ?interactive nil)
+    dNoMatch = abcGetLastResult("refdes_tune")
+    fprintf(p "NO_MATCH\\t%L|%L|%s\\n" rNoMatch dNoMatch->ok dNoMatch->status)
+
+    ; 2. Locate representative Top/Bottom horizontal/vertical symbols and a FIXED symbol
+    topHorizSym = nil
+    topVertSym = nil
+    botHorizSym = nil
+    botVertSym = nil
+    fixedSym = nil
+    foreach( comp design->components
+      sym = comp->symbol
+      when( sym
+        txt = _rdtTestFindRefText(sym)
+        when( txt && !(txt->prop && txt->prop->FIXED)
+          obb = _abcRdtComputeOutlineObb(sym (if sym->isMirrored then "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" else "PACKAGE GEOMETRY/ASSEMBLY_TOP"))
+          when( obb && abs(obb->localW - obb->localH) > 0.2
+            let( (longDeg longRad)
+              longDeg = if( obb->localW > obb->localH then obb->thetaDeg else (obb->thetaDeg + 90.0) )
+              longRad = longDeg * _abcRdtDegToRad
+              isHoriz = (abs(cos(longRad)) >= abs(sin(longRad)))
+              if( sym->isMirrored then
+                when( !botHorizSym && isHoriz botHorizSym = sym )
+                when( !botVertSym && !isHoriz && min(obb->localW obb->localH) < 1.5 botVertSym = sym )
+              else
+                when( !topHorizSym && isHoriz topHorizSym = sym )
+                when( !topVertSym && !isHoriz && min(obb->localW obb->localH) < 1.5 topVertSym = sym )
+              )
+            )
+          )
+          when( !fixedSym && sym->prop && sym->prop->FIXED && obb
+            fixedSym = sym
+          )
+        )
+      )
+    )
+    fprintf(p "FOUND_SYMS\\t%L|%L|%L|%L|%L\\n"
+      (and topHorizSym t) (and topVertSym t) (and botHorizSym t) (and botVertSym t) (and fixedSym t))
+
+    ; 3. Full-board default run + Pass-2 idempotency + abc_assembly_check compatibility
+    rAll = abcRefdesTuneRun(?sideFilter "both" ?rotate t ?center t ?fit t ?rotMode "longest_side" ?interactive nil)
+    dAll = abcGetLastResult("refdes_tune")
+    detAll = dAll->details
+    fprintf(p "ALL_RUN\\t%L|%d|%d|%d|%d\\n"
+      rAll detAll->processedCount detAll->updatedCount detAll->skippedCount length(detAll->candidateBlocks))
+
+    ; Verify candidate blocks excluded decoy #9
+    fprintf(p "NO_DECOY9\\t%L\\n" null(member("9:ASM_AUTO_OUTSIDE" detAll->candidateBlocks)))
+
+    ; 3b. Auto-Nudge verification on J16, MH1, and MH3 (nudged with full clearance, inside body) vs U22/D6 (not nudged)
+    let( (rNudge dNudge detNudge rClear dClear detClear nudgeGeomOk
+          refName symN txtN obbN blkM nC tLen tHt rotR upX upY capX capY
+          thetaR cosN sinN lPt lb padN uMm redI yelI)
+      rNudge = abcRefdesTuneRun(?symbols '("J16" "MH1" "MH3") ?rotate t ?center t ?fit t ?interactive nil)
+      dNudge = abcGetLastResult("refdes_tune")
+      detNudge = dNudge->details
+      uMm = float(axlMKSConvert(1.0 "mm"))
+      nudgeGeomOk = (rNudge && detNudge->nudgedCount == 3 &&
+                     member("J16" detNudge->nudgedRefdes) &&
+                     member("MH1" detNudge->nudgedRefdes) &&
+                     member("MH3" detNudge->nudgedRefdes) &&
+                     detNudge->highlightedVerifyCount == 3)
+      foreach( refName '("J16" "MH1" "MH3")
+        symN = car(car(_abcRdtResolveSymbolList(design list(refName))))
+        when( symN
+          txtN = _rdtTestFindRefText(symN)
+          obbN = _abcRdtComputeOutlineObb(symN (if symN->isMirrored then "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM" else "PACKAGE GEOMETRY/ASSEMBLY_TOP"))
+          when( txtN && obbN && obbN->localBounds
+            blkM = _abcRdtGetBlockMetrics(txtN->textBlock)
+            nC = max(1 strlen(txtN->text))
+            tLen = float(nC) * blkM->width + float(max(0 (nC - 1))) * blkM->charSpace + blkM->photoWidth
+            tHt  = blkM->height + blkM->photoWidth
+            rotR = float(txtN->rotation) * _abcRdtDegToRad
+            upX = -sin(rotR)
+            upY =  cos(rotR)
+            capX = float(car(txtN->xy))  + (blkM->height / 2.0) * upX
+            capY = float(cadr(txtN->xy)) + (blkM->height / 2.0) * upY
+            thetaR = obbN->thetaDeg * _abcRdtDegToRad
+            cosN = cos(-thetaR)
+            sinN = sin(-thetaR)
+            lPt = _abcRdtBoardToLocal(list(capX capY) obbN->ox obbN->oy cosN sinN)
+            lb = obbN->localBounds
+            padN = (obbN->outlineWidth / 2.0) + max(0.10 * uMm (0.15 * tHt))
+            unless( car(lPt) >= car(lb) && car(lPt) <= cadr(lb) &&
+                    cadr(lPt) >= caddr(lb) && cadr(lPt) <= cadddr(lb) &&
+                    !_abcRdtHasInternalOverlapP(car(lPt) cadr(lPt) tLen tHt (float(txtN->rotation) - obbN->thetaDeg) obbN padN)
+              nudgeGeomOk = nil
+            )
+          )
+        )
+      )
+      rClear = abcRefdesTuneRun(?symbols list("D6" topHorizSym) ?rotate t ?center t ?fit t ?interactive nil)
+      dClear = abcGetLastResult("refdes_tune")
+      detClear = dClear->details
+      fprintf(p "NUDGE_OK\\t%L|%L|%d|%d\\n"
+        (and nudgeGeomOk t)
+        (and rClear detClear->nudgedCount == 0 detClear->overlapCount == 0)
+        detAll->nudgedCount
+        detAll->overlapCount)
+
+      redI = _abcRdtFindClosestPaletteColor(255 0 0)
+      yelI = _abcRdtFindClosestPaletteColor(255 255 0)
+      fprintf(p "HIGHLIGHT_OK\\t%L|%d|%d\\n"
+        (fixp(redI) && fixp(yelI) && redI >= 1 && yelI >= 1 && redI != yelI)
+        detAll->highlightedSkippedCount
+        detAll->highlightedVerifyCount)
+    )
+
+    ; Snapshot topHorizSym and botVertSym after Pass 1
+    txt = _rdtTestFindRefText(topHorizSym)
+    snap1 = list(txt->xy txt->rotation txt->isMirrored txt->textBlock txt->justify)
+    rPass2 = abcRefdesTuneRun(?symbols list(topHorizSym botVertSym) ?sideFilter "both" ?rotate t ?center t ?fit t ?rotMode "longest_side" ?interactive nil)
+    txt = _rdtTestFindRefText(topHorizSym)
+    snap2 = list(txt->xy txt->rotation txt->isMirrored txt->textBlock txt->justify)
+    idemOk = (
+      rPass2 &&
+      abs(car(car(snap1)) - car(car(snap2))) < 0.001 &&
+      abs(cadr(car(snap1)) - cadr(car(snap2))) < 0.001 &&
+      abs(cadr(snap1) - cadr(snap2)) < 0.001 &&
+      caddr(snap1) == caddr(snap2) &&
+      cadddr(snap1) == cadddr(snap2) &&
+      nth(4 snap1) == nth(4 snap2)
+    )
+    fprintf(p "IDEM_OK\\t%L\\n" idemOk)
+
+    ; Verify default orthogonal angles on Top/Bottom H/V and bottom mirroring
+    tTH = _rdtTestFindRefText(topHorizSym)
+    tTV = _rdtTestFindRefText(topVertSym)
+    tBH = _rdtTestFindRefText(botHorizSym)
+    tBV = _rdtTestFindRefText(botVertSym)
+    fprintf(p "DEFAULT_ANGLES\\t%.1f|%.1f|%.1f|%.1f|%L|%L\\n"
+      tTH->rotation tTV->rotation tBH->rotation tBV->rotation
+      tTH->isMirrored tBH->isMirrored)
+
+    ; Verify horizontal preference on large vertical parts (C35 / J6 / U13 / SW1 -> 0 deg at tb#16, narrow D14 -> 90 deg)
+    let( (c35Sym j6Sym u13Sym sw1Sym d14Sym tC35 tJ6 tU13 tSw1 tD14)
+      c35Sym = car(car(_abcRdtResolveSymbolList(design list("C35"))))
+      j6Sym  = car(car(_abcRdtResolveSymbolList(design list("J6"))))
+      u13Sym = car(car(_abcRdtResolveSymbolList(design list("U13"))))
+      sw1Sym = car(car(_abcRdtResolveSymbolList(design list("SW1"))))
+      d14Sym = car(car(_abcRdtResolveSymbolList(design list("D14"))))
+      tC35 = (and c35Sym _rdtTestFindRefText(c35Sym))
+      tJ6  = (and j6Sym  _rdtTestFindRefText(j6Sym))
+      tU13 = (and u13Sym _rdtTestFindRefText(u13Sym))
+      tSw1 = (and sw1Sym _rdtTestFindRefText(sw1Sym))
+      tD14 = (and d14Sym _rdtTestFindRefText(d14Sym))
+      fprintf(p "HORIZ_PREF_OK\\t%L\\n"
+        (tC35 && tJ6 && tU13 && tSw1 && tD14 &&
+         abs(tC35->rotation - 0.0) < 0.01 && atoi(tC35->textBlock) == 16 &&
+         abs(tJ6->rotation  - 0.0) < 0.01 && atoi(tJ6->textBlock)  == 16 &&
+         abs(tU13->rotation - 0.0) < 0.01 && atoi(tU13->textBlock) == 16 &&
+         abs(tSw1->rotation - 0.0) < 0.01 && atoi(tSw1->textBlock) == 16 &&
+         abs(tD14->rotation - 90.0) < 0.01))
+    )
+
+    ; Verify exact cap-height optical centering (baseline xy == outline center - (height/2)*up) on Top and Bottom
+    obb = _abcRdtComputeOutlineObb(topHorizSym "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+    let( (hTop botObb hBot)
+      hTop = _abcRdtGetBlockHeight(tTH->textBlock)
+      botObb = _abcRdtComputeOutlineObb(botVertSym "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM")
+      hBot = _abcRdtGetBlockHeight(tBV->textBlock)
+      ; Top horizontal (rot=0): up=(0, 1) -> xy = (cx, cy - hTop/2)
+      ; Bottom vertical (rot=270): up=(1, 0) -> xy = (cx - hBot/2, cy)
+      fprintf(p "CENTER_CHECK\\t%L\\n"
+        (botObb &&
+         abs(car(tTH->xy) - car(obb->center)) < 0.01 &&
+         abs(cadr(tTH->xy) - (cadr(obb->center) - hTop / 2.0)) < 0.01 &&
+         tTH->justify == "CENTER" &&
+         abs(car(tBV->xy) - (car(botObb->center) - hBot / 2.0)) < 0.01 &&
+         abs(cadr(tBV->xy) - cadr(botObb->center)) < 0.01 &&
+         tBV->justify == "CENTER"))
+    )
+
+    ; Verify abc_assembly_check compatibility on tuned RefDes (Rules #3 and #4)
+    rAsmChk = abcAssemblyCheckRun(?interactive nil)
+    dAsmChk = abcGetLastResult("assembly_check")
+    detAsmChk = dAsmChk->details
+    fprintf(p "ASM_COMPAT\\t%d|%d|%d\\n"
+      detAsmChk->textBlockErrorCount detAsmChk->rotErrorCount detAsmChk->rotWarnCount)
+
+    ; 4. Custom orthogonal angle overrides
+    rOvr = abcRefdesTuneRun(
+      ?symbols list(topHorizSym topVertSym botHorizSym botVertSym)
+      ?rotMode "longest_side"
+      ?topHorizDeg 180 ?topVertDeg 270 ?botHorizDeg 180 ?botVertDeg 90
+      ?rotate t ?center t ?fit nil ?interactive nil
+    )
+    tTH = _rdtTestFindRefText(topHorizSym)
+    tTV = _rdtTestFindRefText(topVertSym)
+    tBH = _rdtTestFindRefText(botHorizSym)
+    tBV = _rdtTestFindRefText(botVertSym)
+    fprintf(p "OVR_ANGLES\\t%L|%.1f|%.1f|%.1f|%.1f\\n"
+      rOvr tTH->rotation tTV->rotation tBH->rotation tBV->rotation)
+
+    ; 5. In-place pivot around visual center when center=nil
+    oldCtr = _abcRdtBBoxCenter(tTH->bBox)
+    rPiv = abcRefdesTuneRun(
+      ?symbols list(topHorizSym)
+      ?topHorizDeg 0 ?rotate t ?center nil ?fit nil ?interactive nil
+    )
+    tTH = _rdtTestFindRefText(topHorizSym)
+    newCtr = _abcRdtBBoxCenter(tTH->bBox)
+    pivOk = (rPiv && oldCtr && newCtr &&
+      abs(car(oldCtr) - car(newCtr)) < 0.02 &&
+      abs(cadr(oldCtr) - cadr(newCtr)) < 0.02 &&
+      abs(tTH->rotation - 0.0) < 0.01)
+    fprintf(p "PIVOT_OK\\t%L\\n" pivOk)
+
+    ; 6. sym_angle non-orthogonal readability tests (Top & Bottom)
+    symAngTests = (
+      abs(_abcRdtComputeSymAngleRot(0.0 nil) - 0.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(45.0 nil) - 45.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(90.0 nil) - 90.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(135.0 nil) - 135.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(150.0 nil) - 330.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(210.0 nil) - 30.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(315.0 nil) - 135.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(0.0 t) - 0.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(45.0 t) - 225.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(90.0 t) - 270.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(135.0 t) - 315.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(150.0 t) - 330.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(210.0 t) - 30.0) < 0.01 &&
+      abs(_abcRdtComputeSymAngleRot(315.0 t) - 315.0) < 0.01
+    )
+    fprintf(p "SYM_ANGLE_OK\\t%L\\n" symAngTests)
+
+    ; 7. Center offsets: dxMm, dyMm, offsetCorrMm
+    rCtr1 = abcRefdesTuneRun(?symbols list(topHorizSym) ?topHorizDeg 0 ?rotate t ?center t ?fit nil ?dxMm 0.0 ?dyMm 0.0 ?offsetCorrMm 0.0 ?interactive nil)
+    xy1 = _rdtTestFindRefText(topHorizSym)->xy
+    rCtr2 = abcRefdesTuneRun(?symbols list(topHorizSym) ?topHorizDeg 0 ?rotate t ?center t ?fit nil ?dxMm 1.25 ?dyMm -0.75 ?offsetCorrMm 0.30 ?interactive nil)
+    xy2 = _rdtTestFindRefText(topHorizSym)->xy
+    dxOk = abs((car(xy2) - car(xy1)) - 1.25) < 0.01
+    dyOk = abs((cadr(xy2) - cadr(xy1)) - (-0.75 + 0.30)) < 0.01
+    fprintf(p "OFFSETS_OK\\t%L\\n" (rCtr1 && rCtr2 && dxOk && dyOk))
+
+    ; 8. Fit proportional marginPct & small-outline clamping fallback
+    let( (smallSym)
+      smallSym = nil
+      foreach( comp design->components
+        sym = comp->symbol
+        when( !smallSym && sym && !sym->isMirrored && _rdtTestFindRefText(sym)
+          obb = _abcRdtComputeOutlineObb(sym "PACKAGE GEOMETRY/ASSEMBLY_TOP")
+          when( obb && obb->localW > 0.3 && obb->localH > 0.3 && min(obb->localW obb->localH) <= 1.2
+            smallSym = sym
+          )
+        )
+      )
+      unless( smallSym smallSym = topHorizSym )
+      rFitSmall = abcRefdesTuneRun(?symbols list(smallSym) ?rotate t ?center t ?fit t ?marginPct 10.0 ?interactive nil)
+      tbSmall = atoi(_rdtTestFindRefText(smallSym)->textBlock)
+      rClamp = abcRefdesTuneRun(?symbols list(smallSym) ?rotate t ?center t ?fit t ?marginPct 45.0 ?interactive nil)
+      dClamp = abcGetLastResult("refdes_tune")
+      tbBig = atoi(_rdtTestFindRefText(smallSym)->textBlock)
+      fprintf(p "FIT_CLAMP\\t%L|%d|%d|%d|%d\\n"
+        (rFitSmall && rClamp) tbSmall tbBig dClamp->details->clampedCount length(dClamp->details->clampedRefdes))
+    )
+
+    ; 9. FIXED symbol allowed vs FIXED text skipped (full abcRefdesTuneRun path on real DB symbol)
+    rFixSym = abcRefdesTuneRun(?symbols list(fixedSym) ?topHorizDeg 180 ?topVertDeg 270 ?botHorizDeg 180 ?botVertDeg 90 ?rotate t ?center t ?fit t ?interactive nil)
+    fixSymOk = (rFixSym && abcGetLastResult("refdes_tune")->details->updatedCount >= 1)
+
+    let( (origFixFn fixXyBefore fixXyAfter addedProp)
+      tTH = _rdtTestFindRefText(topHorizSym)
+      fixTxtRotBefore = tTH->rotation
+      fixXyBefore = tTH->xy
+      ; SPB 23.1 built-in FIXED dict omits "text", so try native axlDBAddProp first and fall back
+      ; to simulating FIXED on this specific text DBID inside unwindProtect to test the full skip path.
+      addedProp = axlDBAddProp(tTH list("FIXED" t))
+      origFixFn = getd('_abcRdtIsTextFixed)
+      unwindProtect(
+        progn(
+          unless( _abcRdtIsTextFixed(tTH)
+            putd('_abcRdtIsTextFixed lambda((obj) (obj == tTH || funcall(origFixFn obj))))
+          )
+          rFixTxt = abcRefdesTuneRun(?symbols list(topHorizSym) ?topHorizDeg 180 ?rotate t ?center t ?dxMm 2.0 ?fit nil ?interactive nil)
+          dFixTxt = abcGetLastResult("refdes_tune")
+        )
+        progn(
+          putd('_abcRdtIsTextFixed origFixFn)
+          when( addedProp
+            axlDBDeleteProp(tTH list("FIXED"))
+          )
+        )
+      )
+      tTH = _rdtTestFindRefText(topHorizSym)
+      fixTxtRotAfter = tTH->rotation
+      fixXyAfter = tTH->xy
+      fixTxtOk = (
+        !_abcRdtIsTextFixed(tTH) &&
+        _abcRdtIsTextFixed(list(nil 'prop list(nil 'FIXED t))) &&
+        rFixTxt &&
+        dFixTxt->details->updatedCount == 0 &&
+        dFixTxt->details->skippedCount == 1 &&
+        abs(fixTxtRotBefore - fixTxtRotAfter) < 0.01 &&
+        abs(car(fixXyBefore) - car(fixXyAfter)) < 0.01 &&
+        abs(cadr(fixXyBefore) - cadr(fixXyAfter)) < 0.01 &&
+        length(dFixTxt->warnings) >= 1
+      )
+    )
+    fprintf(p "FIXED_OK\\t%L|%L\\n" fixSymOk fixTxtOk)
+
+    ; 10. Side filter & Always-mirror-bottom policy (side-filtered symbols must NOT be red-highlighted!)
+    rSideTop = abcRefdesTuneRun(?symbols list(topHorizSym botHorizSym) ?sideFilter "top" ?rotate t ?center nil ?fit nil ?highlightIssues t ?interactive nil)
+    dSideTop = abcGetLastResult("refdes_tune")
+    rSideBot = abcRefdesTuneRun(?symbols list(topHorizSym botHorizSym) ?sideFilter "bottom" ?rotate t ?center nil ?fit nil ?highlightIssues t ?interactive nil)
+    dSideBot = abcGetLastResult("refdes_tune")
+    mirNoneOk = (!_rdtTestFindRefText(topHorizSym)->isMirrored && _rdtTestFindRefText(botHorizSym)->isMirrored &&
+                 dSideTop->details->highlightedSkippedCount == 0 &&
+                 dSideBot->details->highlightedSkippedCount == 0)
+    fprintf(p "SIDE_MIR_OK\\t%L|%d|%d|%d|%d|%L\\n"
+      (rSideTop && rSideBot)
+      dSideTop->details->updatedCount dSideTop->details->skippedCount
+      dSideBot->details->updatedCount dSideBot->details->skippedCount
+      mirNoneOk)
+
+    ; 11. Settings persistence round-trip & CLI batch / invalid args
+    saveOk = _abcRdtSaveSettings(list(nil
+      'sideFilter "top"
+      'rotate t
+      'center nil
+      'fit t
+      'dxMm 0.25
+      'dyMm -0.50
+      'rotMode "sym_angle"
+      'topHorizDeg 180
+      'topVertDeg 270
+      'botHorizDeg 180
+      'botVertDeg 90
+      'offsetCorrMm 0.15
+      'tbPrefix "ASM_AUTO_"
+      'tbMinId 11
+      'tbMaxId 15
+      'marginPct 22.5
+      'highlightIssues nil
+    ))
+    loadedCfg = _abcRdtLoadSavedSettings()
+    persistOk = (
+      saveOk &&
+      loadedCfg->sideFilter == "top" &&
+      loadedCfg->rotate == t &&
+      loadedCfg->center == nil &&
+      loadedCfg->fit == t &&
+      abs(loadedCfg->dxMm - 0.25) < 0.001 &&
+      abs(loadedCfg->dyMm - (-0.50)) < 0.001 &&
+      loadedCfg->rotMode == "sym_angle" &&
+      loadedCfg->topHorizDeg == 180 &&
+      loadedCfg->topVertDeg == 270 &&
+      loadedCfg->botHorizDeg == 180 &&
+      loadedCfg->botVertDeg == 90 &&
+      abs(loadedCfg->offsetCorrMm - 0.15) < 0.001 &&
+      loadedCfg->tbPrefix == "ASM_AUTO_" &&
+      loadedCfg->tbMinId == 11 &&
+      loadedCfg->tbMaxId == 15 &&
+      abs(loadedCfg->marginPct - 22.5) < 0.001 &&
+      loadedCfg->highlightIssues == nil
+    )
+    rBatch = abcRefdesTuneCmd("batch")
+    rBad1 = abcRefdesTuneCmd("invalid_arg")
+    rBad2 = abcRefdesTuneCmd("batch" "extra")
+    fprintf(p "PERSIST_CLI\\t%L|%L|%L|%L\\n" persistOk rBatch rBad1 rBad2)
+
+    ; 11b. Interactive Save Settings survives Oops and Cancel rollback
+    let( (savedForTxn afterOops afterCancel)
+      savedForTxn = _abcRdtDefaultSettings()
+      savedForTxn->sideFilter = "bottom"
+      savedForTxn->marginPct = 20.0
+      _abcRdtTxnMark = axlDBTransactionStart()
+      axlDBTransactionMark(_abcRdtTxnMark)
+      _abcRdtSaveSettings(savedForTxn)
+      _abcRdtSavedCfgThisSession = savedForTxn
+      _abcRdtInteractiveOops()
+      afterOops = _abcRdtLoadSavedSettings()
+      axlDBTransactionRollback(_abcRdtTxnMark)
+      _abcRdtTxnMark = nil
+      when( _abcRdtSavedCfgThisSession
+        _abcRdtSaveSettings(_abcRdtSavedCfgThisSession)
+      )
+      afterCancel = _abcRdtLoadSavedSettings()
+      _abcRdtSavedCfgThisSession = nil
+      fprintf(p "TXN_SAVE_OK\\t%L\\n"
+        (afterOops->sideFilter == "bottom" && abs(afterOops->marginPct - 20.0) < 0.001 &&
+         afterCancel->sideFilter == "bottom" && abs(afterCancel->marginPct - 20.0) < 0.001))
+    )
+
+    ; 12. Menu verification
+    menuIns1 = abConsultInsertMenu()
+    menuIns2 = abConsultInsertMenu(t)
+    axlUIMenuDump("{_skill_quote(menu_dump_path.as_posix())}")
+    fprintf(p "MENU_OK\\t%L|%L|%L\\n" menuIns1 menuIns2 fixp(axlUIMenuFind(nil "abc_refdes_tune")))
+
+    close(p)
+  )
+)
+""",
+                encoding="utf-8",
+            )
+
+            scr_lines = [
+                f'skill load("{_skill_quote(INIT_SKILL_PATH)}")',
+                f'skill load("{_skill_quote(helper_il.as_posix())}")',
+                "skill abcTestRefdesTune()",
+                "skill axlSaveDesign(?noConfirm t)",
+                "exit",
+            ]
+
+            rc, stdout, _stderr, jrl_text = _run_allegro_script(
+                allegro_exe,
+                brd_copy,
+                tmp_dir,
+                scr_lines,
+                "rdt",
+            )
+            diag = f"rc={rc}\n--- STDOUT ---\n{stdout[-2500:]}\n--- JRL ---\n{jrl_text[-2500:]}"
+            self.assertEqual(rc, 0, diag)
+            self.assertTrue(report_path.is_file(), diag)
+
+            kv: Dict[str, str] = {}
+            for line in report_path.read_text(encoding="utf-8").splitlines():
+                if "\t" in line:
+                    k, v = line.split("\t", 1)
+                    kv[k] = v
+
+            self.assertEqual(kv.get("AUTO_SETUP_OK"), "t", kv)
+            self.assertEqual(kv.get("PLANAR_FACES_OK"), "t", kv)
+            self.assertEqual(kv.get("OUTLINE_WIDTH_OK"), "t", kv)
+            self.assertEqual(kv.get("NO_MATCH"), "nil|nil|error", kv)
+            self.assertEqual(kv.get("FOUND_SYMS"), "t|t|t|t|t", kv)
+
+            all_parts = kv.get("ALL_RUN", "").split("|")
+            self.assertEqual(len(all_parts), 5, kv)
+            self.assertEqual(all_parts[0], "t", kv)
+            self.assertGreater(int(all_parts[1]), 0, kv)  # processedCount > 0
+            self.assertGreater(int(all_parts[2]), 0, kv)  # updatedCount > 0
+            self.assertEqual(int(all_parts[4]), 7, kv)    # 7 candidate blocks (10..16)
+
+            self.assertEqual(kv.get("NO_DECOY9"), "t", kv)
+            nudge_parts = kv.get("NUDGE_OK", "").split("|")
+            self.assertEqual(len(nudge_parts), 4, kv)
+            self.assertEqual(nudge_parts[0], "t", kv)
+            self.assertEqual(nudge_parts[1], "t", kv)
+            self.assertGreaterEqual(int(nudge_parts[2]), 3, kv)
+            hi_parts = kv.get("HIGHLIGHT_OK", "").split("|")
+            self.assertEqual(len(hi_parts), 3, kv)
+            self.assertEqual(hi_parts[0], "t", kv)
+            self.assertGreater(int(hi_parts[1]), 0, kv)
+            self.assertGreaterEqual(int(hi_parts[2]), 3, kv)
+            self.assertEqual(kv.get("IDEM_OK"), "t", kv)
+            self.assertEqual(kv.get("DEFAULT_ANGLES"), "0.0|90.0|0.0|270.0|nil|t", kv)
+            self.assertEqual(kv.get("HORIZ_PREF_OK"), "t", kv)
+            self.assertEqual(kv.get("CENTER_CHECK"), "t", kv)
+            self.assertEqual(kv.get("ASM_COMPAT"), "0|0|0", kv)
+            self.assertEqual(kv.get("OVR_ANGLES"), "t|180.0|270.0|180.0|90.0", kv)
+            self.assertEqual(kv.get("PIVOT_OK"), "t", kv)
+            self.assertEqual(kv.get("SYM_ANGLE_OK"), "t", kv)
+            self.assertEqual(kv.get("OFFSETS_OK"), "t", kv)
+
+            fit_parts = kv.get("FIT_CLAMP", "").split("|")
+            self.assertEqual(len(fit_parts), 5, kv)
+            self.assertEqual(fit_parts[0], "t", kv)
+            self.assertGreaterEqual(int(fit_parts[1]), int(fit_parts[2]), kv)
+            self.assertEqual(int(fit_parts[2]), 10, kv)   # clamped to smallest candidate (#10)
+            self.assertEqual(int(fit_parts[3]), 1, kv)    # clampedCount == 1
+            self.assertEqual(int(fit_parts[4]), 1, kv)    # clampedRefdes len == 1
+
+            self.assertEqual(kv.get("FIXED_OK"), "t|t", kv)
+            self.assertEqual(kv.get("SIDE_MIR_OK"), "t|1|1|1|1|t", kv)
+            self.assertEqual(kv.get("PERSIST_CLI"), "t|t|nil|nil", kv)
+            self.assertEqual(kv.get("TXN_SAVE_OK"), "t", kv)
+            self.assertEqual(kv.get("MENU_OK"), "t|t|t", kv)
+
+            self.assertTrue(menu_dump_path.is_file(), diag)
+            menu_dump = menu_dump_path.read_text(encoding="utf-8", errors="replace")
+            self.assertEqual(menu_dump.count('POPUP "AB-Consult"'), 1, menu_dump[-1500:])
+            self.assertIn("RefDes Tune", menu_dump)
+            self.assertIn("abc_refdes_tune", menu_dump)
+        finally:
+            if _CONFIG.keep_temp:
+                print(f"[keep-temp] rdt: {tmp_dir}")
             elif tmp_mgr is not None:
                 tmp_mgr.cleanup()
 

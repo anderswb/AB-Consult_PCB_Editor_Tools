@@ -7,9 +7,9 @@
 ;      BOARD GEOMETRY/ASSEMBLY*.
 ;   3. All REF DES/ASSEMBLY_TOP and REF DES/ASSEMBLY_BOTTOM text objects
 ;      must use a named text block starting with "ASM_" (case-insensitive).
-;   4. RefDes text rotation:
-;      - TOP:    0..90 deg OK; >90..135 deg WARN; else ERROR.
-;      - BOTTOM: 270..360 deg (or 0 deg) OK; 225..<270 deg WARN; else ERROR.
+;   4. RefDes text rotation (full 180-deg readable half-plane):
+;      - TOP:    0..90 deg OK; >90..135 or 315..<360 deg WARN; else ERROR.
+;      - BOTTOM: 270..360 deg (or 0 deg) OK; 225..<270 or >0..45 deg WARN; else ERROR.
 ;=============================================================================
 
 _abcAsmTargetLineWidthMm = 0.1
@@ -230,7 +230,7 @@ procedure( _abcAsmBuildHtmlReport(designName geomLayers refdesLayers
       out = _abcAsmAppendHtmlTable(out textBlockErrors "ERROR" "err" nil "Text Block")
     )
 
-    out = cons("<h3>[4/4] Assembly RefDes Rotations (Top: 0..90&deg; OK, &gt;90..135&deg; WARN; Bot: 270..360&deg;/0&deg; OK, 225..&lt;270&deg; WARN)</h3>" out)
+    out = cons("<h3>[4/4] Assembly RefDes Rotations (Top: 0..90&deg; OK, &gt;90..135&deg; / 315..360&deg; WARN; Bot: 270..360&deg;/0&deg; OK, 225..&lt;270&deg; / &gt;0..45&deg; WARN)</h3>" out)
     if( null(rotErrors) && null(rotWarnings) then
       out = cons(sprintf(nil "<p><span class=\"badge pass\">PASS</span> All %d RefDes rotations OK (0 warnings, 0 errors).</p>" refdesCount) out)
     else
@@ -314,13 +314,13 @@ procedure( _abcAsmClassifyRotation(rotDeg isBottom)
     if( isBottom then
       cond(
         (r <= eps || r >= (270.0 - eps) 'ok)
-        (r >= (225.0 - eps) && r < (270.0 - eps) 'warn)
+        ((r >= (225.0 - eps) && r < (270.0 - eps)) || (r > eps && r <= (45.0 + eps)) 'warn)
         (t 'error)
       )
     else
       cond(
         (r <= (90.0 + eps) 'ok)
-        (r > (90.0 + eps) && r <= (135.0 + eps) 'warn)
+        ((r > (90.0 + eps) && r <= (135.0 + eps)) || r >= (315.0 - eps) 'warn)
         (t 'error)
       )
     )
@@ -717,7 +717,7 @@ procedure( abcAssemblyCheckRun(@key (interactive nil))
         reportLines = _abcAsmAppendGroupedEntries(reportLines textBlockErrors "    ERROR  [TEXT]   ")
       )
 
-      reportLines = cons("[4/4] Assembly RefDes Rotations (Top: 0..90 OK, >90..135 WARN; Bot: 270..360/0 OK, 225..<270 WARN):" reportLines)
+      reportLines = cons("[4/4] Assembly RefDes Rotations (Top: 0..90 OK, >90..135 / 315..360 WARN; Bot: 270..360/0 OK, 225..<270 / >0..45 WARN):" reportLines)
       if( null(rotWarnings) && null(rotErrors) then
         reportLines = cons(sprintf(nil "  [PASS] All %d RefDes rotations OK (0 warnings, 0 errors)." refdesCount) reportLines)
       else
