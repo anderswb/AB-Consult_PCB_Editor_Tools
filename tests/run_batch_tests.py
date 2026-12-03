@@ -4989,16 +4989,16 @@ procedure( abcTestRefdesTune()
     p = outfile("{_skill_quote(report_path.as_posix())}" "w")
     design = axlDBGetDesign()
 
-    ; 0. Provision ASM_AUTO_00..ASM_AUTO_06 via abcRefdesTuneAutoSetupBlocks (0.10..1.00 mm Consolas-matched)
+    ; 0. Provision ASM_AUTO_00..ASM_AUTO_10 (IDs 54..64) via abcRefdesTuneAutoSetupBlocks (0.10..1.00 mm Consolas-matched)
     let( (rAuto autoOk idx expName expH expW expCs expLs expPw actName)
       rAuto = abcRefdesTuneAutoSetupBlocks(?interactive nil)
       autoOk = rAuto
-      for( idx 0 6
-        id = 10 + idx
+      for( idx 0 10
+        id = 54 + idx
         param = axlGetParam(sprintf(nil "paramTextBlock:%d" id))
         expName = sprintf(nil "ASM_AUTO_%02d" idx)
         actName = _abcRdtResolveBlockName(id param)
-        expH  = 0.10 * expt(1.00 / 0.10 float(idx) / 6.0)
+        expH  = 0.10 * expt(1.00 / 0.10 float(idx) / 10.0)
         expW  = expH / 1.3
         expCs = expW / 8.0
         expLs = 1.3 * expH
@@ -5084,16 +5084,15 @@ procedure( abcTestRefdesTune()
          abs(openObb->localW - 6.0) < 0.01 && abs(openObb->localH - 3.0) < 0.01))
 
       ; C39 outline-width deduction: 0.10 mm outlineWidth reduces clearHt/clearLen before marginPct
-      cands = _abcRdtCollectCandidateBlocks("ASM_AUTO_" 10 16)
-      ; Block 12 has height~0.215, photoWidth~0.028 => textHt~0.243. With marginPct=15% (scale=0.70):
-      ; localH=0.38 => no width: availHt=0.266 (fits #12); outlineWidth=0.10 => clearHt=0.28, availHt=0.196 (steps down to #11)
+      cands = _abcRdtCollectCandidateBlocks("ASM_AUTO_" 54 64)
+      ; localH=0.38 => no width: availHt=0.266; outlineWidth=0.10 => clearHt=0.28, availHt=0.196 (steps down to smaller block)
       obbNoW   = list(nil 'center list(0.0 0.0) 'localW 2.0 'localH 0.38 'thetaDeg 0.0 'outlineWidth 0.0)
       obbWithW = list(nil 'center list(0.0 0.0) 'localW 2.0 'localH 0.38 'thetaDeg 0.0 'outlineWidth 0.10)
       pickNoW   = car(_abcRdtPickFittingBlock("C39" obbNoW   0.0 15.0 cands))
       pickWithW = car(_abcRdtPickFittingBlock("C39" obbWithW 0.0 15.0 cands))
       fprintf(p "OUTLINE_WIDTH_OK\\t%L\\n" (pickNoW && pickWithW && pickNoW->id > pickWithW->id))
     )
-    ; Decoy block outside 10..16 with matching prefix
+    ; Decoy block outside 54..64 with matching prefix
     when( isCallable('axlDBTextBlockSetName)
       axlDBTextBlockSetName(9 "ASM_AUTO_OUTSIDE")
     )
@@ -5247,10 +5246,10 @@ procedure( abcTestRefdesTune()
       tD14 = (and d14Sym _rdtTestFindRefText(d14Sym))
       fprintf(p "HORIZ_PREF_OK\\t%L\\n"
         (tC35 && tJ6 && tU13 && tSw1 && tD14 &&
-         abs(tC35->rotation - 0.0) < 0.01 && atoi(tC35->textBlock) == 16 &&
-         abs(tJ6->rotation  - 0.0) < 0.01 && atoi(tJ6->textBlock)  == 16 &&
-         abs(tU13->rotation - 0.0) < 0.01 && atoi(tU13->textBlock) == 16 &&
-         abs(tSw1->rotation - 0.0) < 0.01 && atoi(tSw1->textBlock) == 16 &&
+         abs(tC35->rotation - 0.0) < 0.01 && atoi(tC35->textBlock) == 64 &&
+         abs(tJ6->rotation  - 0.0) < 0.01 && atoi(tJ6->textBlock)  == 64 &&
+         abs(tU13->rotation - 0.0) < 0.01 && atoi(tU13->textBlock) == 64 &&
+         abs(tSw1->rotation - 0.0) < 0.01 && atoi(tSw1->textBlock) == 64 &&
          abs(tD14->rotation - 90.0) < 0.01))
     )
 
@@ -5430,8 +5429,8 @@ procedure( abcTestRefdesTune()
       'botVertDeg 90
       'offsetCorrMm 0.15
       'tbPrefix "ASM_AUTO_"
-      'tbMinId 11
-      'tbMaxId 15
+      'tbMinId 55
+      'tbMaxId 63
       'marginPct 22.5
       'highlightIssues nil
     ))
@@ -5451,8 +5450,8 @@ procedure( abcTestRefdesTune()
       loadedCfg->botVertDeg == 90 &&
       abs(loadedCfg->offsetCorrMm - 0.15) < 0.001 &&
       loadedCfg->tbPrefix == "ASM_AUTO_" &&
-      loadedCfg->tbMinId == 11 &&
-      loadedCfg->tbMaxId == 15 &&
+      loadedCfg->tbMinId == 55 &&
+      loadedCfg->tbMaxId == 63 &&
       abs(loadedCfg->marginPct - 22.5) < 0.001 &&
       loadedCfg->highlightIssues == nil
     )
@@ -5533,7 +5532,7 @@ procedure( abcTestRefdesTune()
             self.assertEqual(all_parts[0], "t", kv)
             self.assertGreater(int(all_parts[1]), 0, kv)  # processedCount > 0
             self.assertGreater(int(all_parts[2]), 0, kv)  # updatedCount > 0
-            self.assertEqual(int(all_parts[4]), 7, kv)    # 7 candidate blocks (10..16)
+            self.assertEqual(int(all_parts[4]), 11, kv)   # 11 candidate blocks (54..64)
 
             self.assertEqual(kv.get("NO_DECOY9"), "t", kv)
             nudge_parts = kv.get("NUDGE_OK", "").split("|")
@@ -5560,7 +5559,7 @@ procedure( abcTestRefdesTune()
             self.assertEqual(len(fit_parts), 5, kv)
             self.assertEqual(fit_parts[0], "t", kv)
             self.assertGreaterEqual(int(fit_parts[1]), int(fit_parts[2]), kv)
-            self.assertEqual(int(fit_parts[2]), 10, kv)   # clamped to smallest candidate (#10)
+            self.assertEqual(int(fit_parts[2]), 54, kv)   # clamped to smallest candidate (#54)
             self.assertEqual(int(fit_parts[3]), 1, kv)    # clampedCount == 1
             self.assertEqual(int(fit_parts[4]), 1, kv)    # clampedRefdes len == 1
 

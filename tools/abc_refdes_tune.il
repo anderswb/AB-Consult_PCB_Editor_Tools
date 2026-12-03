@@ -29,7 +29,6 @@ _abcRdtTxnMark = nil
 _abcRdtActiveForm = nil
 _abcRdtFormSym = nil
 _abcRdtSavedCfgThisSession = nil
-_abcRdtAutoSetupArgsThisSession = nil
 _abcRdtFormName = symbolToString(gensym('abc_refdes_tune_opts_))
 
 ;-----------------------------------------------------------------------------
@@ -258,8 +257,8 @@ procedure( _abcRdtDefaultSettings()
     'botVertDeg    270
     'offsetCorrMm  0.0
     'tbPrefix        "ASM_AUTO_"
-    'tbMinId         10
-    'tbMaxId         16
+    'tbMinId         54
+    'tbMaxId         64
     'marginPct       15.0
     'highlightIssues t
   )
@@ -2618,14 +2617,6 @@ procedure( _abcRdtInteractiveOops()
       when( _abcRdtSavedCfgThisSession
         _abcRdtSaveSettings(_abcRdtSavedCfgThisSession)
       )
-      when( _abcRdtAutoSetupArgsThisSession
-        abcRefdesTuneAutoSetupBlocks(
-          ?tbPrefix car(_abcRdtAutoSetupArgsThisSession)
-          ?tbMinId  cadr(_abcRdtAutoSetupArgsThisSession)
-          ?tbMaxId  caddr(_abcRdtAutoSetupArgsThisSession)
-          ?interactive nil
-        )
-      )
       axlMsgPut("AB-Consult RefDes Tune: reverted last action (Oops).")
     else
       axlMsgPut("AB-Consult RefDes Tune: nothing left to Oops.")
@@ -2653,14 +2644,6 @@ procedure( _abcRdtInteractiveCancel()
   )
   when( _abcRdtSavedCfgThisSession
     _abcRdtSaveSettings(_abcRdtSavedCfgThisSession)
-  )
-  when( _abcRdtAutoSetupArgsThisSession
-    abcRefdesTuneAutoSetupBlocks(
-      ?tbPrefix car(_abcRdtAutoSetupArgsThisSession)
-      ?tbMinId  cadr(_abcRdtAutoSetupArgsThisSession)
-      ?tbMaxId  caddr(_abcRdtAutoSetupArgsThisSession)
-      ?interactive nil
-    )
   )
   _abcRdtNotDone = nil
   axlClearSelSet()
@@ -2693,9 +2676,10 @@ procedure( _abcRdtFormCallback(fw)
             axlMsgPut("AB-Consult Error [RefDes Tune]: %s" e)
           )
         else
-          when( abcRefdesTuneAutoSetupBlocks(?tbPrefix pfx ?tbMinId minId ?tbMaxId maxId ?interactive t)
-            _abcRdtAutoSetupArgsThisSession = list(pfx minId maxId)
+          when( _abcRdtTxnMark
+            axlDBTransactionMark(_abcRdtTxnMark)
           )
+          abcRefdesTuneAutoSetupBlocks(?tbPrefix pfx ?tbMinId minId ?tbMaxId maxId ?interactive t)
         )
       )
       ("apply_all_btn"
@@ -2752,7 +2736,6 @@ procedure( _abcRdtRunInteractive()
       _abcRdtTxnMark = nil
       _abcRdtActiveForm = nil
       _abcRdtSavedCfgThisSession = nil
-      _abcRdtAutoSetupArgsThisSession = nil
       _abcRdtFormSym = gensym('abcRdtOpts)
       set(_abcRdtFormSym nil)
 
@@ -2819,7 +2802,6 @@ procedure( _abcRdtRunInteractive()
           _abcRdtNotDone = nil
           _abcRdtActiveForm = nil
           _abcRdtSavedCfgThisSession = nil
-          _abcRdtAutoSetupArgsThisSession = nil
           when( _abcRdtFormSym
             set(_abcRdtFormSym nil)
             _abcRdtFormSym = nil

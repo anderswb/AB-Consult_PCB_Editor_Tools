@@ -124,20 +124,20 @@ Automatically selects the **largest** allowed Allegro text block that fits insid
 - Enumerates board text blocks `1..axlDBGetTextBlockCount()` and resolves each block's user-defined name via `axlGetParam(strcat("paramTextBlock:" idStr))->userDefined` (with `axlDBTextBlockGetName(id)` fallback).
 - Filters candidates by **both**:
   1. **Name prefix** (`tb_prefix`, default `"ASM_AUTO_"`, case-insensitive; if empty `""`, matches any block in the ID range). Because `ASM_AUTO_*` starts with `ASM_`, all tuned labels automatically satisfy [assembly_check.md](assembly_check.md) Rule #3 with no changes required to `abc_assembly_check`.
-  2. **Numeric ID range** (`tb_min_id`..`tb_max_id`, default `10`..`16`).
+  2. **Numeric ID range** (`tb_min_id`..`tb_max_id`, default `54`..`64`).
 - Reads each candidate block's metrics from `paramTextBlock:<id>` (`width`, `height`, `charSpace`, `photoWidth`) and sorts candidates from **largest to smallest**.
 - If **zero** candidate blocks match the configured prefix + ID range, the tool logs an explicit error explaining which prefix/ID range was expected and aborts the `Fit Text` step (without modifying text blocks).
 
 #### Auto Setup Text Blocks (`Auto Setup` button / `abcRefdesTuneAutoSetupBlocks`)
-- Provides a one-click **Auto Setup** button in the Options panel (and headless API `abcRefdesTuneAutoSetupBlocks`) that populates the configured `tb_min_id..tb_max_id` range (default `10..16`, 7 steps) with zero-padded names `<tb_prefix>00`, `<tb_prefix>01`, ..., `<tb_prefix>nn` (e.g., `ASM_AUTO_00`..`ASM_AUTO_06`), where `00` is the smallest and `nn` is the largest.
+- Provides a one-click **Auto Setup** button in the Options panel (and headless API `abcRefdesTuneAutoSetupBlocks`) that populates the configured `tb_min_id..tb_max_id` range (default `54..64`, 11 steps) with zero-padded names `<tb_prefix>00`, `<tb_prefix>01`, ..., `<tb_prefix>nn` (e.g., `ASM_AUTO_00`..`ASM_AUTO_10`), where `00` is the smallest and `nn` is the largest.
 - **Consolas-matched geometric sizing** (spanning `0.10 mm` to `1.00 mm` height by default, converted to active design units via `axlMKSConvert`):
   - For $N$ blocks ($i = 0 \dots N-1$; if $N = 1$, $H_0 = 0.10\text{ mm}$):
-    - `height` ($H_i$): $0.10 \times (1.00 / 0.10)^{i / (N - 1)}\text{ mm}$ *(~1.47× step across 7 blocks: `0.100, 0.147, 0.215, 0.316, 0.464, 0.681, 1.000 mm`)*
+    - `height` ($H_i$): $0.10 \times (1.00 / 0.10)^{i / (N - 1)}\text{ mm}$ *(~1.26× step across 11 blocks: `0.100..1.000 mm`)*
     - `width` ($W_i$): $H_i / 1.3$ *(Consolas uppercase aspect)*
     - `charSpace`: $W_i / 8$ *(total character pitch $0.865 \times H_i$, matching Consolas's $0.862 \times H_i$ advance ratio so Allegro vector previews and Consolas PDF exports match closely)*
     - `lineSpace`: $1.3 \times H_i$
     - `photoWidth`: $W_i / 6$ *(~0.128 × $H_i$, matching Consolas Regular stroke weight)*
-- In interactive mode, prompts for confirmation (`axlUIYesNo`) before overwriting the ID range; never auto-saves `.brd`.
+- In interactive mode, prompts for confirmation (`axlUIYesNo`) before overwriting the ID range, participates in the active interactive transaction (so **Oops** and **Cancel** revert it cleanly), and never auto-saves `.brd`.
 
 #### Fit Calculation & Proportional Margin (`Margin %`)
 - Computes the available interior span of the component body's oriented `PACKAGE GEOMETRY/ASSEMBLY_*` outline along the target text axis (`availLen`) and perpendicular to it (`availHt`), first deducting the outline stroke width (`outlineWidth`, half on each side) and then subtracting **`margin_pct`** (default **`15.0%`**, valid `0.0..45.0%`) on each side:
@@ -173,7 +173,7 @@ Launching **AB-Consult → Tools → RefDes Tune** (or typing `abc_refdes_tune` 
 | | `Bot H` / `Bot V` | Dropdowns (enabled when `Longest side`) | `0` / `270` |
 | **Center / Fit** | `Offset mm` | Float input | `0.00` |
 | | `Prefix` | String input | `ASM_AUTO_` |
-| | `ID min` / `max` | Integer inputs | `10` / `16` |
+| | `ID min` / `max` | Integer inputs | `54` / `64` |
 | | **Auto Setup** | Button | Populates `min..max` with Consolas-matched `<prefix>00..nn` (`0.10..1.00 mm`) |
 | | `Margin %` | Float input (`0..45`) | `15.0` |
 | **Batch** | `Side` (`Both` / `Top` / `Bottom`) | Dropdown | `Both` *(applies to Apply to All / batch only)* |
@@ -209,8 +209,8 @@ Stored inside the `.brd` `"ABC_SETTINGS"` DB attachment under `[refdes_tune]`:
 | `bot_vert_deg` | int | `270` | Bottom vertical angle (`90` or `270`) |
 | `offset_corr_mm` | float | `0.0` | Local vertical baseline offset correction (mm) |
 | `tb_prefix` | string | `"ASM_AUTO_"` | Case-insensitive text block name prefix filter (empty = any name) |
-| `tb_min_id` | int | `10` | Minimum candidate text block ID (inclusive) |
-| `tb_max_id` | int | `16` | Maximum candidate text block ID (inclusive) |
+| `tb_min_id` | int | `54` | Minimum candidate text block ID (inclusive) |
+| `tb_max_id` | int | `64` | Maximum candidate text block ID (inclusive) |
 | `margin_pct` | float | `15.0` | Proportional per-side margin inside assembly outline (`0.0..45.0` %) |
 | `highlight_issues` | bool | `t` | Highlight skipped (Red) and manual-check (Yellow) symbols |
 
@@ -260,14 +260,14 @@ abcRefdesTuneRun(
 - **Unit & wiring tests (`--unit-only`)**:
   - `TestRefdesTuneWiring`: verifies `ab_consult_init.il` load order, `AB-Consult → Tools → RefDes Tune` menu registration, `specs/refdes_tune.md`, `[refdes_tune]` settings keys, Options panel controls (`GROUP "Center / Fit"`, `GROUP "Batch"`, `auto_setup_btn`, `opt_highlight`, `Save` / `Done`), and `abc_refdes_tune` CLI registration.
 - **Live Allegro 23.1 fixture tests (`TestAllegroRefdesTuneFixtures`)**:
-  - **Auto Setup**: runs `abcRefdesTuneAutoSetupBlocks(?interactive nil)` and verifies `ASM_AUTO_00..06` (`0.10..1.00 mm`) Consolas-matched metrics (`height`, `width`, `charSpace`, `lineSpace`, `photoWidth`).
+  - **Auto Setup**: runs `abcRefdesTuneAutoSetupBlocks(?interactive nil)` and verifies `ASM_AUTO_00..10` (IDs `54..64`, `0.10..1.00 mm`) Consolas-matched metrics (`height`, `width`, `charSpace`, `lineSpace`, `photoWidth`).
   - **Planar face detection & outline-width deduction**: verifies `U20` (4 open lines + Pin-1 circle), `SW1` (body + T-junction levers), `D6` (4 open body lines + T-junction leads), open-path fallback, and `outlineWidth` deduction (`C39`).
-  - **Rotate (`longest_side`, `sym_angle`, & horizontal preference)**: verifies orthogonal Top/Bottom angles, custom overrides, in-place visual-center pivot when `center=nil`, non-orthogonal readability (`0°/45°/90°/135°/150°/210°/315°`), horizontal preference on large vertical parts (`C35`, `J6`, `U13`, `SW1` → `0°` at `tb#16`, narrow `D14` → `90°`), and angled component alignment (`C64` → `350°`).
+  - **Rotate (`longest_side`, `sym_angle`, & horizontal preference)**: verifies orthogonal Top/Bottom angles, custom overrides, in-place visual-center pivot when `center=nil`, non-orthogonal readability (`0°/45°/90°/135°/150°/210°/315°`), horizontal preference on large vertical parts (`C35`, `J6`, `U13`, `SW1` → `0°` at `tb#64`, narrow `D14` → `90°`), and angled component alignment (`C64` → `350°`).
   - **Center & Auto-Nudge**: verifies cap-height optical centering (`xy == obb->center - (H/2)*up`) on Top and Bottom, `dxMm`/`dyMm`/`offsetCorrMm`, and internal-line overlap avoidance on `J16`, `MH1`, and `MH3` while clear-center parts stay untouched.
   - **Fit & Highlighting**: verifies largest fitting `ASM_AUTO_*` block respecting `marginPct`, small-outline clamping (`marginPct=45.0`), decoy block exclusion (`#9`), Red/Yellow `axlCustomColorObject` highlighting (excluding side-filtered symbols), and clearing prior symbol/component highlights.
   - **`FIXED` handling**: verifies RefDes text on a `FIXED` symbol **is** tuned, while a `FIXED` RefDes text object **is** skipped with a warning.
   - **Compatibility with `abc_assembly_check`**: verifies tuned Top/Bottom RefDes labels pass `abcAssemblyCheckRun(?interactive nil)` for Rules #3 (`ASM_*` block name) and #4 (rotation).
-  - **Persistence & Idempotency**: verifies `[refdes_tune]` round-trip in `"ABC_SETTINGS"`, `Save` / `Auto Setup` survival across `Oops` / `Cancel`, invalid CLI rejection, and Pass-2 re-run idempotency.
+  - **Persistence & Idempotency**: verifies `[refdes_tune]` round-trip in `"ABC_SETTINGS"`, `Save` survival across `Oops` / `Cancel`, invalid CLI rejection, and Pass-2 re-run idempotency.
 
 ---
 
