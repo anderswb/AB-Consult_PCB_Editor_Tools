@@ -124,6 +124,7 @@ def _make_sample_pnp_bytes(
     units: str = "millimeters",
     date_str: str = "23 Nov 2026",
     newline: bytes = b"\r\n",
+    origin_label: str = "Symbol Origin",
 ) -> bytes:
     cat_info = next(c for c in compare_pnp.CATEGORIES if c[0] == category)
     _, tech, layer = cat_info
@@ -137,6 +138,7 @@ def _make_sample_pnp_bytes(
         f"* Date: {date_str}",
         "*",
         f"* Data units = {units} and Data are space separated",
+        f"* Coordinate origin = {origin_label}",
         "*",
         compare_pnp.STAR_BORDER,
         compare_pnp.COL_HEADER,
@@ -336,7 +338,7 @@ class TestComparePnp(unittest.TestCase):
 
             res_empty = compare_pnp.compare_directories(ref_dir, new_empty, check_format=True)
             self.assertFalse(res_empty.passed)
-            self.assertTrue(any("fewer than 13 header lines (0)" in e for e in res_empty.format_errors), res_empty.format_errors)
+            self.assertTrue(any("fewer than 14 header lines (0)" in e for e in res_empty.format_errors), res_empty.format_errors)
             self.assertEqual(res_empty.missing_refdes, [("sm_top", "R1")], res_empty.all_errors())
 
     def test_duplicate_refdes_within_and_across_files(self) -> None:
@@ -492,6 +494,36 @@ class TestComparePnp(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 rc_cli = compare_pnp.main([str(ref_dir), str(new_dir), "--design", "BRD_FULL_NAME", "--stem", "REV2"])
             self.assertEqual(rc_cli, 0)
+
+    def test_coordinate_origin_header_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            ref_dir = base / "ref"
+            sym_dir = base / "sym"
+            body_dir = base / "body"
+            bad_dir = base / "bad"
+            for d in (ref_dir, sym_dir, body_dir, bad_dir):
+                d.mkdir()
+
+            rows = [("R1", 1.0, 2.0, 0.0, "R_0402", "10k")]
+            (ref_dir / "BRD_sm_top.txt").write_bytes(_make_sample_pnp_bytes("sm_top", "BRD", rows, origin_label="Symbol Origin"))
+            (sym_dir / "BRD_sm_top.txt").write_bytes(_make_sample_pnp_bytes("sm_top", "BRD", rows, origin_label="Symbol Origin"))
+            (body_dir / "BRD_sm_top.txt").write_bytes(_make_sample_pnp_bytes("sm_top", "BRD", rows, origin_label="Body Center"))
+            (bad_dir / "BRD_sm_top.txt").write_bytes(_make_sample_pnp_bytes("sm_top", "BRD", rows, origin_label="Unknown"))
+
+            res_sym = compare_pnp.compare_directories(ref_dir, sym_dir, check_format=True, expected_origin="Symbol Origin")
+            self.assertTrue(res_sym.passed, res_sym.format_report())
+
+            res_body = compare_pnp.compare_directories(ref_dir, body_dir, check_format=True, expected_origin="Body Center")
+            self.assertTrue(res_body.passed, res_body.format_report())
+
+            res_mismatch = compare_pnp.compare_directories(ref_dir, sym_dir, check_format=True, expected_origin="Body Center")
+            self.assertFalse(res_mismatch.passed)
+            self.assertTrue(any("line 10 coordinate origin mismatch" in e for e in res_mismatch.format_errors))
+
+            res_bad = compare_pnp.compare_directories(ref_dir, bad_dir, check_format=True)
+            self.assertFalse(res_bad.passed)
+            self.assertTrue(any("line 10 invalid Coordinate origin line" in e for e in res_bad.format_errors))
 
 
 class TestPnpWiring(unittest.TestCase):
@@ -736,12 +768,14 @@ class TestAllegroFixtures(unittest.TestCase):
                         expected_ref_design = compare_pnp.detect_design_name(mode_ref_dir)
                         self.assertEqual(hdr_design, expected_ref_design, diag)
                         self.assertTrue(stem_val, diag)
+                        expected_origin_label = "Body Center" if origin_sym == "bodyCenter" else "Symbol Origin"
                         res = compare_pnp.compare_directories(
                             mode_ref_dir,
                             out_dir,
                             design_name=expected_ref_design,
                             file_stem=stem_val,
                             check_format=True,
+                            expected_origin=expected_origin_label,
                         )
                         self.assertTrue(res.passed, res.format_report() + "\n" + diag)
 

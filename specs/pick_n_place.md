@@ -170,6 +170,7 @@ Written to `resolvedDir` using the resolved prefix (in the Production Package or
 * Date: <DD Mon YYYY>
 *
 * Data units = <board_units> and Data are space separated
+* Coordinate origin = <Symbol Origin|Body Center>
 *
 ***************************************************************************
 REFDES  X        Y        ROT      FOOTPRINT                        VALUE
@@ -178,6 +179,7 @@ REFDES  X        Y        ROT      FOOTPRINT                        VALUE
 
 - `*` border and `-` divider are 75 characters wide.
 - `<board_units>` comes from `car(axlDBGetDesignUnits())` (e.g., `millimeters`, `mils`, `inches`).
+- `<Symbol Origin|Body Center>` reflects the active `originMode` (`'symbol` → `Symbol Origin`, `'bodyCenter` → `Body Center`).
 - `<DD Mon YYYY>` is formatted from `getCurrentTime()`.
 - No trailing blank lines or footer at the end of the file.
 

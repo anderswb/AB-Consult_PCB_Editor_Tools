@@ -36,6 +36,7 @@ DASH_DIVIDER = "-" * 75
 COL_HEADER = "REFDES  X        Y        ROT      FOOTPRINT                        VALUE"
 DATE_RE = re.compile(r"^\* Date: \d{2} [A-Z][a-z]{2} \d{4}$")
 UNITS_RE = re.compile(r"^\* Data units = .+ and Data are space separated$")
+ORIGIN_RE = re.compile(r"^\* Coordinate origin = (Symbol Origin|Body Center)$")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -123,6 +124,7 @@ def validate_new_file_format(
     file_path: pathlib.Path,
     category: str,
     expected_design_name: Optional[str] = None,
+    expected_origin: Optional[str] = None,
 ) -> List[str]:
     """Validate CRLF line endings, 75-char borders, and standardized header of a generated file."""
     errors: List[str] = []
@@ -138,8 +140,8 @@ def validate_new_file_format(
 
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
-    if len(lines) < 13:
-        errors.append(f"{file_path.name}: fewer than 13 header lines ({len(lines)})")
+    if len(lines) < 14:
+        errors.append(f"{file_path.name}: fewer than 14 header lines ({len(lines)})")
         return errors
 
     cat_info = next((c for c in CATEGORIES if c[0] == category), None)
@@ -157,10 +159,10 @@ def validate_new_file_format(
         (3, "*", "blank star line"),
         (5, "*", "blank star line"),
         (7, "*", "blank star line"),
-        (9, "*", "blank star line"),
-        (10, STAR_BORDER, "bottom star border (75 '*')"),
-        (11, COL_HEADER, "column header line"),
-        (12, DASH_DIVIDER, "dash divider (75 '-')"),
+        (10, "*", "blank star line"),
+        (11, STAR_BORDER, "bottom star border (75 '*')"),
+        (12, COL_HEADER, "column header line"),
+        (13, DASH_DIVIDER, "dash divider (75 '-')"),
     ]
     for idx, expected, desc in checks:
         if lines[idx] != expected:
@@ -185,8 +187,18 @@ def validate_new_file_format(
     if not UNITS_RE.match(lines[8]):
         errors.append(f"{file_path.name}: line 9 invalid Data units line: {lines[8]!r}")
 
+    if expected_origin is not None:
+        expected_origin_line = f"* Coordinate origin = {expected_origin}"
+        if lines[9] != expected_origin_line:
+            errors.append(
+                f"{file_path.name}: line 10 coordinate origin mismatch: "
+                f"expected {expected_origin_line!r}, got {lines[9]!r}"
+            )
+    elif not ORIGIN_RE.match(lines[9]):
+        errors.append(f"{file_path.name}: line 10 invalid Coordinate origin line: {lines[9]!r}")
+
     # Verify non-empty trailing data rows and no footer lines
-    for idx, row_line in enumerate(lines[13:], start=14):
+    for idx, row_line in enumerate(lines[14:], start=15):
         if not row_line.strip():
             errors.append(f"{file_path.name}: line {idx} is blank (unexpected blank line or footer)")
 
@@ -284,6 +296,7 @@ def compare_directories(
     file_stem: Optional[str] = None,
     tolerance: float = 0.001,
     check_format: bool = True,
+    expected_origin: Optional[str] = None,
 ) -> CompareResult:
     """Compare reference and new Pick and Place output directories.
 
@@ -321,7 +334,14 @@ def compare_directories(
             result.file_errors.append(f"Unexpected extra output file: {file_stem}_{cat}.txt")
 
         if new_exists and check_format:
-            result.format_errors.extend(validate_new_file_format(new_files[cat], cat, design_name))
+            result.format_errors.extend(
+                validate_new_file_format(
+                    new_files[cat],
+                    cat,
+                    design_name,
+                    expected_origin=expected_origin,
+                )
+            )
 
     if new_dir.is_dir():
         stem_cat_names = {f"{file_stem}_{cat}.txt" for cat in CATEGORY_SUFFIXES}

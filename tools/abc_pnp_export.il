@@ -615,7 +615,7 @@ procedure( _abcPnpPromptAmbiguous(fpName reason refdesList idx total)
 ; File Writer
 ;-----------------------------------------------------------------------------
 
-procedure( _abcPnpWriteCategoryFile(filePath techLabel layerLabel headerDesign dateStr boardUnits rowTable refList)
+procedure( _abcPnpWriteCategoryFile(filePath techLabel layerLabel headerDesign dateStr boardUnits originLabel rowTable refList)
   let( (port sortedRefs stars dashes entry x y rot fp val line writeRes)
     sortedRefs = _abcSortNat(refList)
     port = outfile(filePath "w")
@@ -636,6 +636,7 @@ procedure( _abcPnpWriteCategoryFile(filePath techLabel layerLabel headerDesign d
           fprintf(port "* Date: %s\n" dateStr)
           fprintf(port "*\n")
           fprintf(port "* Data units = %s and Data are space separated\n" boardUnits)
+          fprintf(port "* Coordinate origin = %s\n" originLabel)
           fprintf(port "*\n")
           fprintf(port "%s\n" stars)
           fprintf(port "REFDES  X        Y        ROT      FOOTPRINT                        VALUE\n")
@@ -978,7 +979,7 @@ procedure( abcPnpRun(@key (outputDir nil) (designName nil) (prefix nil) (originM
                 refs       = nth(4 cat)
                 if( length(refs) > 0 then
                   outFile = _abcJoinPath(resolvedDir if( stringp(stem) && stem != "" then strcat(stem "_" suffix ".txt") else strcat(suffix ".txt") ))
-                  cnt = _abcPnpWriteCategoryFile(outFile techLabel layerLabel headerDesign dateStr boardUnits tbl refs)
+                  cnt = _abcPnpWriteCategoryFile(outFile techLabel layerLabel headerDesign dateStr boardUnits originLabel tbl refs)
                   if( cnt && isFile(outFile) && fileLength(outFile) > 0 then
                     writtenSummary = cons(sprintf(nil "%s (%d)" if( stringp(stem) && stem != "" then strcat(stem "_" suffix ".txt") else strcat(suffix ".txt") ) cnt) writtenSummary)
                     generatedFiles = cons(outFile generatedFiles)
