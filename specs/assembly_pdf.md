@@ -50,12 +50,13 @@ This tool is part of the **AB-Consult** SKILL package (auto-detecting its packag
   - In programmatic / batch mode, when both `includeTop` and `includeBot` default to `t`, any missing film is skipped with an informational note as long as at least one film exists. If a caller explicitly requests only a film that does not exist (e.g. `?includeTop t ?includeBot nil` when `Assembly_top` is absent), fail cleanly (`nil`).
 - **Both films exist**: Both are selected by default, and the user may uncheck either one to export a single-side PDF. At least one film must be selected before export.
 
-### Non-Destructive Bottom Film Mirroring
-Because Gerber `Assembly_bot` films are typically stored unmirrored in Artwork Film Control while bottom assembly drawings must be read mirrored (looking at the bottom side of the board):
-1. Snapshot the existing `Assembly_bot` film parameters before export.
-2. If `Assembly_bot` is included in the export and its `mirrored` flag is currently `nil`, temporarily update `Assembly_bot` in memory with `?mirrored t` (preserving its exact layer list, undefined line width, rotation, offsets, and all other film flags).
-3. Wrap `pdf_out` execution in `unwindProtect` so `Assembly_bot` is **always** restored to its exact pre-run film record—even if `pdf_out` fails or is interrupted.
-4. Never auto-save the `.brd` database.
+### Non-Destructive Bottom Film Mirroring & Temporary Stroked Outline/Cutout Subclass
+Because Gerber `Assembly_bot` films are typically stored unmirrored in Artwork Film Control while bottom assembly drawings must be read mirrored (looking at the bottom side of the board), and because `pdf_out -U` strokes unfilled shape boundaries (`BOARD GEOMETRY/DESIGN_OUTLINE`, `BOARD GEOMETRY/CUTOUT`) as thin hairlines:
+1. When `outlineWidthMm > 0` (default `0.1` mm), read all shapes on `BOARD GEOMETRY/DESIGN_OUTLINE` (falling back to legacy `BOARD GEOMETRY/OUTLINE` if absent) and `BOARD GEOMETRY/CUTOUT`—including any voids inside them—and trace their line, arc, and circle segments at `outlineWidthMm` onto a temporary non-conductor subclass `BOARD GEOMETRY/ABC_PDF_OUTLINE` (`axlLayerCreateNonConductor` + `axlDBCreatePath`).
+2. Snapshot each selected film (`Assembly_top`, `Assembly_bot`) before export.
+3. Temporarily update each selected film in memory to append `BOARD GEOMETRY/ABC_PDF_OUTLINE` (when outline stroking is active) and set `?mirrored t` on `Assembly_bot` (preserving all other film flags, offsets, and layer lists).
+4. Wrap `pdf_out` execution in `unwindProtect` so every modified film is **always** restored to its exact pre-run snapshot, all temporary outline paths are deleted, and `BOARD GEOMETRY/ABC_PDF_OUTLINE` is removed (if created by the run)—even if `pdf_out` fails or is interrupted.
+5. Never auto-save the `.brd` database.
 
 ---
 
@@ -140,6 +141,7 @@ Invoking `abc_assembly_pdf` with no arguments checks `axlDBGetDesign()` and veri
    - **Scaling**:
      - **Scale Factor** *(default)* + numeric `STRFILLIN` initialized to `1.0`
      - **Fit to Page**
+   - **Outline Width mm** (`outline_width`): numeric `STRFILLIN` initialized from `[assembly_pdf].outline_width_mm` (default `0.1`; `0` disables temporary outline/cutout stroking).
 4. **Post-Export**:
    - **Open PDF after export** (`open_pdf`): checkbox, **default ON** (`t`). When checked, opens the generated PDF via `axlPdfView(outPdfPath)` after verified export (always suppressed during Production Package / headless runs).
 5. **Actions (3-Button Standard)**:
@@ -164,6 +166,7 @@ abcAssemblyPdfRun(
        (orientation "landscape")
        (scaleMode "scale")
        (scaleFactor 1.0)
+       (outlineWidthMm 0.1)
        (openAfter nil)
        (interactive nil)
 )
@@ -172,9 +175,10 @@ abcAssemblyPdfRun(
 - `paperSize`: `"A3"` (default) or `"A4"` (case-insensitive); invalid values fail cleanly with `nil`.
 - `orientation`: `"landscape"` (default) or `"portrait"` (case-insensitive); invalid values fail cleanly with `nil`.
 - `scaleMode`: `"scale"` (default) or `"fit"` (case-insensitive); when `"scale"`, `scaleFactor` must be a positive number (`> 0`, default `1.0`).
+- `outlineWidthMm`: stroke width in mm (`>= 0`, default `0.1`) used to render `BOARD GEOMETRY/DESIGN_OUTLINE` + `BOARD GEOMETRY/CUTOUT` (and voids) onto the temporary `BOARD GEOMETRY/ABC_PDF_OUTLINE` subclass during PDF export; `0` disables temporary outline stroking; negative or non-numeric values fail cleanly with `nil`.
 - `openAfter`: only honored when `interactive` is non-nil (never launches a viewer when `?interactive nil`).
 - **Return value**: `t` on verified export; `nil` on missing design, missing both assembly films, invalid arguments, `pdf_out` error, or missing/empty/malformed PDF output.
-- **Diagnostics**: records `abcGetLastResult("assembly_pdf")` (`tool`, `ok`, `status`, `outputDir`, `stem`, `generatedFiles`, `warnings`, `errors`, `details` including `films`, `mirroredBot`, `paperSize`, `orientation`, `scaleMode`, `scaleFactor`, `batchStatus`, `logPath`, `pdfBytes`).
+- **Diagnostics**: records `abcGetLastResult("assembly_pdf")` (`tool`, `ok`, `status`, `outputDir`, `stem`, `generatedFiles`, `warnings`, `errors`, `details` including `films`, `mirroredBot`, `paperSize`, `orientation`, `scaleMode`, `scaleFactor`, `outlineWidthMm`, `outlineObjectCount`, `batchStatus`, `logPath`, `pdfBytes`).
 
 ---
 

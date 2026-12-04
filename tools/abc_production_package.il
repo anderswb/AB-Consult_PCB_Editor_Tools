@@ -260,7 +260,7 @@ procedure( _abcProdPkgInvokePnp(pcbaSn pnpDir interactive)
 )
 
 procedure( _abcProdPkgInvokeAssemblyPdf(pcbaSn rootDir)
-  let( (incTop incBot pSize orient sMode sFac)
+  let( (incTop incBot pSize orient sMode sFac outWidth)
     incTop = _abcGetBoolSetting("assembly_pdf" "include_top" t)
     incBot = _abcGetBoolSetting("assembly_pdf" "include_bot" t)
     unless( incTop || incBot
@@ -275,6 +275,8 @@ procedure( _abcProdPkgInvokeAssemblyPdf(pcbaSn rootDir)
     when( sMode == "" sMode = "scale" )
     sFac = _abcGetFloatSetting("assembly_pdf" "scale_factor" 1.0)
     when( !numberp(sFac) || sFac <= 0.0 sFac = 1.0 )
+    outWidth = _abcGetFloatSetting("assembly_pdf" "outline_width_mm" 0.1)
+    when( !numberp(outWidth) || outWidth < 0.0 outWidth = 0.1 )
     abcAssemblyPdfRun(
       ?prefix pcbaSn
       ?outputDir rootDir
@@ -284,6 +286,7 @@ procedure( _abcProdPkgInvokeAssemblyPdf(pcbaSn rootDir)
       ?orientation orient
       ?scaleMode sMode
       ?scaleFactor sFac
+      ?outlineWidthMm outWidth
       ?openAfter nil
       ?interactive nil
     )

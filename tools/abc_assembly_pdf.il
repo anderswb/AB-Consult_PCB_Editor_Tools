@@ -13,11 +13,13 @@
 ;   - Escape or avoid parentheses ()
 ;-----------------------------------------------------------------------------
 
+_abcAsmPdfTempOutlineLayer = "BOARD GEOMETRY/ABC_PDF_OUTLINE"
+
 _abcAsmPdfMainFormDefn = '("
 	FILE_TYPE=FORM_DEFN VERSION=2
 	FORM
 	FIXED
-	PORT 64 31
+	PORT 64 33
 	HEADER \"AB-Consult - Assembly PDF\"
 
 	TILE
@@ -62,7 +64,7 @@ _abcAsmPdfMainFormDefn = '("
 
 	GROUP \"Page Setup - mm, 20 mm margins, B/W, Comp Tree\"
 	GLOC 2 15
-	GSIZE 60 9
+	GSIZE 60 11
 	ENDGROUP
 
 	TEXT \"Paper Size:\"
@@ -112,23 +114,36 @@ _abcAsmPdfMainFormDefn = '("
 	CHECKLIST \"Fit to page\" \"scale_grp\"
 	ENDFIELD
 
+	TEXT \"Outline Width mm:\"
+	FLOC 4 23
+	ENDTEXT
+
+	FIELD outline_width
+	FLOC 22 23
+	STRFILLIN 8 16
+	ENDFIELD
+
+	TEXT \"0 = off\"
+	FLOC 33 23
+	ENDTEXT
+
 	FIELD open_pdf
-	FLOC 4 25
+	FLOC 4 27
 	CHECKLIST \"Open PDF after export\"
 	ENDFIELD
 
 	FIELD cancel_btn
-	FLOC 10 27
+	FLOC 10 29
 	MENUBUTTON \"Cancel\" 12 3
 	ENDFIELD
 
 	FIELD save_btn
-	FLOC 25 27
+	FLOC 25 29
 	MENUBUTTON \"Save\" 12 3
 	ENDFIELD
 
 	FIELD save_run_btn
-	FLOC 40 27
+	FLOC 40 29
 	MENUBUTTON \"Save && Run\" 14 3
 	ENDFIELD
 
@@ -269,8 +284,9 @@ procedure( _abcAsmPdfSnapshotFilm(filmName)
   )
 )
 
-procedure( _abcAsmPdfApplyFilmSnapshot(snap mirroredVal)
-  let( (res)
+procedure( _abcAsmPdfApplyFilmSnapshot(snap mirroredVal @optional (layersVal 'keep))
+  let( (effLayers res)
+    effLayers = if( layersVal == 'keep then snap->layers else layersVal )
     res = errset(
       axlFilmCreate(snap->name
         ?negative snap->negative
@@ -290,11 +306,190 @@ procedure( _abcAsmPdfApplyFilmSnapshot(snap mirroredVal)
         ?drawHolesOnly snap->drawHolesOnly
         ?domains snap->domains
         ?ipc2581 snap->ipc2581
-        ?layers snap->layers
+        ?layers effLayers
       )
       nil
     )
     if( res && car(res) then t else nil )
+  )
+)
+
+procedure( _abcAsmPdfAppendLayer(layers newLayer)
+  let( (want found l out)
+    want = upperCase(newLayer)
+    found = nil
+    out = nil
+    foreach( l layers
+      out = cons(l out)
+      when( stringp(l) && upperCase(l) == want
+        found = t
+      )
+    )
+    out = reverse(out)
+    unless( found
+      out = append1(out newLayer)
+    )
+    out
+  )
+)
+
+;-----------------------------------------------------------------------------
+; Temporary Stroked Outline & Cutout Subclass Helpers
+;-----------------------------------------------------------------------------
+
+procedure( _abcAsmPdfPointsCloseP(p1 p2)
+  if( p1 && p2 && numberp(car(p1)) && numberp(cadr(p1)) && numberp(car(p2)) && numberp(cadr(p2)) then
+    (abs(float(car(p1)) - float(car(p2))) <= 1e-6) &&
+    (abs(float(cadr(p1)) - float(cadr(p2))) <= 1e-6)
+  else
+    nil
+  )
+)
+
+procedure( _abcAsmPdfCollectCreatedDbids(createRes acc)
+  let( (first)
+    when( createRes && car(createRes)
+      first = car(createRes)
+      if( listp(first) then
+        foreach( d first
+          when( d
+            acc = cons(d acc)
+          )
+        )
+      else
+        acc = cons(first acc)
+      )
+    )
+    acc
+  )
+)
+
+procedure( _abcAsmPdfFlushPath(rPath targetLayer acc)
+  let( (res)
+    when( rPath
+      res = errset(axlDBCreatePath(rPath targetLayer 'line) nil)
+      when( res && car(res)
+        acc = _abcAsmPdfCollectCreatedDbids(car(res) acc)
+      )
+    )
+    acc
+  )
+)
+
+procedure( _abcAsmPdfStrokeSegments(segs targetLayer widthDb acc)
+  let( (curPath curEnd seg sType pts p1 p2 isCirc cPath)
+    curPath = nil
+    curEnd = nil
+    foreach( seg segs
+      sType = lowerCase(if( stringp(seg->objType) then seg->objType else "" ))
+      pts = seg->startEnd
+      p1 = if( pts then car(pts) else nil )
+      p2 = if( pts then cadr(pts) else nil )
+      isCirc = (sType == "arc") && (seg->isCircle || (_abcAsmPdfPointsCloseP(p1 p2) && seg->xy && numberp(seg->radius)))
+      cond(
+        (isCirc && seg->xy && numberp(seg->radius)
+          acc = _abcAsmPdfFlushPath(curPath targetLayer acc)
+          curPath = nil
+          curEnd = nil
+          cPath = axlPathStartCircle(list(seg->xy float(seg->radius)) float(widthDb))
+          acc = _abcAsmPdfFlushPath(cPath targetLayer acc)
+        )
+        (sType == "arc" && p1 && p2 && seg->xy
+          unless( curPath && _abcAsmPdfPointsCloseP(curEnd p1)
+            acc = _abcAsmPdfFlushPath(curPath targetLayer acc)
+            curPath = axlPathStart(list(p1) float(widthDb))
+          )
+          axlPathArcCenter(curPath float(widthDb) p2 (if seg->isClockwise then t else nil) seg->xy)
+          curEnd = p2
+        )
+        (p1 && p2
+          unless( curPath && _abcAsmPdfPointsCloseP(curEnd p1)
+            acc = _abcAsmPdfFlushPath(curPath targetLayer acc)
+            curPath = axlPathStart(list(p1) float(widthDb))
+          )
+          axlPathLine(curPath float(widthDb) p2)
+          curEnd = p2
+        )
+      )
+    )
+    acc = _abcAsmPdfFlushPath(curPath targetLayer acc)
+    acc
+  )
+)
+
+procedure( _abcAsmPdfCollectOutlineShapes()
+  let( (designShapes cutoutShapes legacyShapes)
+    designShapes = axlDBGetShapes("BOARD GEOMETRY/DESIGN_OUTLINE")
+    cutoutShapes = axlDBGetShapes("BOARD GEOMETRY/CUTOUT")
+    if( designShapes then
+      append(designShapes cutoutShapes)
+    else
+      legacyShapes = axlDBGetShapes("BOARD GEOMETRY/OUTLINE")
+      append(legacyShapes cutoutShapes)
+    )
+  )
+)
+
+procedure( _abcAsmPdfBuildTempOutline(outlineWidthMm)
+  let( (tmpLayer existedBefore createdLayer shapes widthDb createdDbids shp vd ok errMsg)
+    tmpLayer = _abcAsmPdfTempOutlineLayer
+    existedBefore = if( axlIsLayer(tmpLayer) then t else nil )
+    createdLayer = nil
+    createdDbids = nil
+    ok = t
+    errMsg = nil
+    shapes = _abcAsmPdfCollectOutlineShapes()
+    when( shapes
+      widthDb = float(axlMKSConvert(float(outlineWidthMm) "mm"))
+      unless( existedBefore
+        if( axlLayerCreateNonConductor(tmpLayer) then
+          createdLayer = t
+        else
+          ok = nil
+          errMsg = sprintf(nil "Failed to create temporary outline subclass '%s'." tmpLayer)
+        )
+      )
+      when( ok
+        foreach( shp shapes
+          when( shp->segments
+            createdDbids = _abcAsmPdfStrokeSegments(shp->segments tmpLayer widthDb createdDbids)
+          )
+          foreach( vd shp->voids
+            when( vd && vd->segments
+              createdDbids = _abcAsmPdfStrokeSegments(vd->segments tmpLayer widthDb createdDbids)
+            )
+          )
+        )
+      )
+    )
+    list(nil
+      'ok ok
+      'errMsg errMsg
+      'layer tmpLayer
+      'existedBefore existedBefore
+      'createdLayer createdLayer
+      'dbids reverse(createdDbids)
+      'shapeCount length(shapes)
+    )
+  )
+)
+
+procedure( _abcAsmPdfCleanupTempOutline(tmpInfo)
+  let( (tmpLayer layerDb)
+    when( tmpInfo
+      tmpLayer = tmpInfo->layer
+      when( tmpInfo->dbids
+        errset(axlDeleteObject(tmpInfo->dbids) nil)
+      )
+      when( tmpInfo->createdLayer && stringp(tmpLayer) && axlIsLayer(tmpLayer)
+        errset(axlDeleteByLayer(tmpLayer 'fixed) nil)
+        layerDb = axlLayerGet(tmpLayer)
+        when( layerDb
+          errset(axlDeleteObject(layerDb) nil)
+        )
+      )
+    )
+    t
   )
 )
 
@@ -406,12 +601,14 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
                                   (includeTop t) (includeBot t)
                                   (paperSize "A3") (orientation "landscape")
                                   (scaleMode "scale") (scaleFactor 1.0)
+                                  (outlineWidthMm 0.1)
                                   (openAfter nil) (interactive nil))
-  let( (design dirCheck pSize orient sMode sFac
+  let( (design dirCheck pSize orient sMode sFac outWidthMm
         topFilm botFilm selectedFilms missingReq
         brdDir outDir rawPfx stem stemCheck
         tmpBase tmpCfgPath targetPath
-        botSnap botWasMirrored botToggled
+        tmpOutlineInfo useTempOutline modifiedFilmSnaps snap
+        isBot needMirror newLayers
         cmdParts fName cmdFmt
         batchRes statusOk foundTmpPdf verifyRes placedOk logPath
         warnings errors errMsg ok details)
@@ -425,6 +622,7 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
     orient = _abcAsmPdfNormalizeOrientation(orientation)
     sMode = _abcAsmPdfNormalizeScaleMode(scaleMode)
     sFac = _abcParseFloat(scaleFactor)
+    outWidthMm = _abcParseFloat(outlineWidthMm)
 
     cond(
       (!design
@@ -469,6 +667,14 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
       )
       (sMode == "scale" && (null(sFac) || sFac <= 0.0)
         errMsg = sprintf(nil "AB-Consult Assembly PDF Error: scaleFactor must be > 0 (got %L)." scaleFactor)
+        axlMsgPut("%s" errMsg)
+        when( interactive
+          axlUIConfirm(errMsg 'error)
+        )
+        _abcRecordLastResult("assembly_pdf" nil ?errors list(errMsg))
+      )
+      (null(outWidthMm) || outWidthMm < 0.0
+        errMsg = sprintf(nil "AB-Consult Assembly PDF Error: outlineWidthMm must be >= 0 (got %L)." outlineWidthMm)
         axlMsgPut("%s" errMsg)
         when( interactive
           axlUIConfirm(errMsg 'error)
@@ -569,9 +775,9 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
               )
               _abcRecordLastResult("assembly_pdf" nil ?outputDir outDir ?stem stem ?errors list(errMsg))
             else
-              botSnap = nil
-              botWasMirrored = nil
-              botToggled = nil
+              tmpOutlineInfo = nil
+              useTempOutline = nil
+              modifiedFilmSnaps = nil
               batchRes = nil
               statusOk = nil
               foundTmpPdf = nil
@@ -580,15 +786,35 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
 
               unwindProtect(
                 progn(
-                  when( botFilm && member(botFilm selectedFilms)
-                    botSnap = _abcAsmPdfSnapshotFilm(botFilm)
-                    when( botSnap
-                      botWasMirrored = if( botSnap->mirrored then t else nil )
-                      unless( botWasMirrored
-                        if( _abcAsmPdfApplyFilmSnapshot(botSnap t) then
-                          botToggled = t
-                        else
-                          errors = cons(sprintf(nil "Failed to temporarily mirror film '%s'." botFilm) errors)
+                  when( outWidthMm > 0.0
+                    tmpOutlineInfo = _abcAsmPdfBuildTempOutline(outWidthMm)
+                    cond(
+                      (!tmpOutlineInfo->ok
+                        errors = cons(tmpOutlineInfo->errMsg errors)
+                      )
+                      (tmpOutlineInfo->dbids
+                        useTempOutline = t
+                      )
+                    )
+                  )
+
+                  when( null(errors)
+                    foreach( fName selectedFilms
+                      isBot = (botFilm && fName == botFilm)
+                      snap = _abcAsmPdfSnapshotFilm(fName)
+                      when( snap
+                        needMirror = (isBot && !snap->mirrored)
+                        when( needMirror || useTempOutline
+                          newLayers = if( useTempOutline then
+                            _abcAsmPdfAppendLayer(snap->layers tmpOutlineInfo->layer)
+                          else
+                            snap->layers
+                          )
+                          if( _abcAsmPdfApplyFilmSnapshot(snap (if isBot then t else snap->mirrored) newLayers) then
+                            modifiedFilmSnaps = cons(snap modifiedFilmSnaps)
+                          else
+                            errors = cons(sprintf(nil "Failed to temporarily update film '%s'." fName) errors)
+                          )
                         )
                       )
                     )
@@ -634,9 +860,10 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
                   )
                 )
                 progn(
-                  when( botToggled && botSnap
-                    _abcAsmPdfApplyFilmSnapshot(botSnap botWasMirrored)
+                  foreach( snap modifiedFilmSnaps
+                    _abcAsmPdfApplyFilmSnapshot(snap snap->mirrored snap->layers)
                   )
+                  _abcAsmPdfCleanupTempOutline(tmpOutlineInfo)
                   _abcAsmPdfCleanupTempFiles(outDir tmpBase tmpCfgPath)
                 )
               )
@@ -659,6 +886,8 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
                 'orientation orient
                 'scaleMode sMode
                 'scaleFactor (if sMode == "scale" then float(sFac) else nil)
+                'outlineWidthMm float(outWidthMm)
+                'outlineObjectCount (if tmpOutlineInfo && tmpOutlineInfo->dbids then length(tmpOutlineInfo->dbids) else 0)
                 'batchStatus batchRes
                 'logPath logPath
                 'pdfBytes (if verifyRes then verifyRes->pdfBytes else 0)
@@ -685,8 +914,9 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
                 axlMsgPut("  Prefix: %s" if( stringp(stem) && stem != "" then stem else "(none)" ))
                 axlMsgPut("  Films: %s%s" buildString(selectedFilms ", ")
                   if( botFilm && member(botFilm selectedFilms) then " (Assembly_bot mirrored)" else "" ))
-                axlMsgPut("  Page Setup: %s %s, 20 mm margins, %s" pSize orient
-                  if( sMode == "fit" then "Fit to page" else sprintf(nil "Scale %.3f" float(sFac)) ))
+                axlMsgPut("  Page Setup: %s %s, 20 mm margins, %s, Outline: %s" pSize orient
+                  if( sMode == "fit" then "Fit to page" else sprintf(nil "Scale %.3f" float(sFac)) )
+                  if( outWidthMm > 0.0 then sprintf(nil "%.3g mm (%d stroked)" float(outWidthMm) details->outlineObjectCount) else "off" ))
                 axlMsgPut("  Note: .brd file was not modified or auto-saved.")
 
                 when( interactive && openAfter && isCallable('axlPdfView)
@@ -715,7 +945,7 @@ procedure( abcAssemblyPdfRun(@key (prefix nil) (pcbaNumber nil) (outputDir nil)
 
 procedure( _abcAsmPdfMainFormCB(fw)
   let( (pcba oDir normStem stemCheck dirCheck startDir picked
-        incTop incBot sMode sFacRaw sFac errMsg)
+        incTop incBot sMode sFacRaw sFac outWraw outW errMsg)
     cond(
       (fw->curField == "browse_btn"
         oDir = _abcTrim(axlFormGetField(fw "output_dir"))
@@ -742,6 +972,8 @@ procedure( _abcAsmPdfMainFormCB(fw)
         sMode = if( axlFormGetField(fw "scale_mode_fit") then "fit" else "scale" )
         sFacRaw = _abcTrim(axlFormGetField(fw "scale_factor"))
         sFac = _abcParseFloat(sFacRaw)
+        outWraw = _abcTrim(axlFormGetField(fw "outline_width"))
+        outW = if( outWraw == "" then 0.0 else _abcParseFloat(outWraw) )
 
         stemCheck = if( pcba == "" then
           list(t nil)
@@ -756,21 +988,23 @@ procedure( _abcAsmPdfMainFormCB(fw)
           (!car(dirCheck) cadr(dirCheck))
           (!incTop && !incBot "Select at least one assembly film (Assembly_top or Assembly_bot).")
           (sMode == "scale" && (null(sFac) || sFac <= 0.0) "Scale factor must be a positive number.")
+          (null(outW) || outW < 0.0 "Outline width must be a non-negative number (mm), or 0 to disable.")
           (t nil)
         )
         if( errMsg then
           axlUIConfirm(errMsg 'error)
         else
-          fw->abcPcbaNumber  = pcba
-          fw->abcOutputDir   = oDir
-          fw->abcIncludeTop  = incTop
-          fw->abcIncludeBot  = incBot
-          fw->abcPaperSize   = if( axlFormGetField(fw "paper_a4") then "A4" else "A3" )
-          fw->abcOrientation = if( axlFormGetField(fw "orient_port") then "portrait" else "landscape" )
-          fw->abcScaleMode   = sMode
-          fw->abcScaleFactor = if( sFac then sFac else 1.0 )
-          fw->abcOpenAfter   = if( axlFormGetField(fw "open_pdf") then t else nil )
-          fw->abcAction      = if( fw->curField == "save_btn" then 'save else 'save_run )
+          fw->abcPcbaNumber   = pcba
+          fw->abcOutputDir    = oDir
+          fw->abcIncludeTop   = incTop
+          fw->abcIncludeBot   = incBot
+          fw->abcPaperSize    = if( axlFormGetField(fw "paper_a4") then "A4" else "A3" )
+          fw->abcOrientation  = if( axlFormGetField(fw "orient_port") then "portrait" else "landscape" )
+          fw->abcScaleMode    = sMode
+          fw->abcScaleFactor  = if( sFac then sFac else 1.0 )
+          fw->abcOutlineWidth = float(outW)
+          fw->abcOpenAfter    = if( axlFormGetField(fw "open_pdf") then t else nil )
+          fw->abcAction       = if( fw->curField == "save_btn" then 'save else 'save_run )
           axlFormClose(fw)
         )
       )
@@ -784,8 +1018,8 @@ procedure( _abcAsmPdfMainFormCB(fw)
 
 procedure( _abcAsmPdfShowMainForm()
   let( (design brdDir topFilm botFilm defaultPcba defaultOutDir
-        savedTop savedBot savedPaper savedOrient savedScaleMode savedScaleFac savedOpen
-        formSym fw action pcba oDir relOut incTop incBot pSize orient sMode sFac openAfter runOk)
+        savedTop savedBot savedPaper savedOrient savedScaleMode savedScaleFac savedOutWidth savedOpen
+        formSym fw action pcba oDir relOut incTop incBot pSize orient sMode sFac outWidth openAfter runOk)
     design = axlDBGetDesign()
     cond(
       (!design
@@ -820,6 +1054,10 @@ procedure( _abcAsmPdfShowMainForm()
           when( !numberp(savedScaleFac) || savedScaleFac <= 0.0
             savedScaleFac = 1.0
           )
+          savedOutWidth = _abcGetFloatSetting("assembly_pdf" "outline_width_mm" 0.1)
+          when( !numberp(savedOutWidth) || savedOutWidth < 0.0
+            savedOutWidth = 0.1
+          )
           savedOpen = _abcGetBoolSetting("assembly_pdf" "open_after" t)
 
           formSym = gensym('_abcAsmPdfMainForm)
@@ -851,6 +1089,7 @@ procedure( _abcAsmPdfShowMainForm()
             axlFormSetField(fw (if savedScaleMode == "fit" then "scale_mode_fit" else "scale_mode_factor") t)
             axlFormSetField(fw "scale_factor" sprintf(nil "%g" savedScaleFac))
             axlFormSetFieldEditable(fw "scale_factor" (savedScaleMode != "fit"))
+            axlFormSetField(fw "outline_width" sprintf(nil "%g" savedOutWidth))
             axlFormSetField(fw "open_pdf" savedOpen)
 
             axlFormDisplay(fw)
@@ -865,6 +1104,7 @@ procedure( _abcAsmPdfShowMainForm()
             orient    = fw->abcOrientation
             sMode     = fw->abcScaleMode
             sFac      = fw->abcScaleFactor
+            outWidth  = fw->abcOutlineWidth
             openAfter = fw->abcOpenAfter
             set(formSym nil)
 
@@ -880,6 +1120,7 @@ procedure( _abcAsmPdfShowMainForm()
                   list("orientation" orient)
                   list("scale_mode" sMode)
                   list("scale_factor" sFac)
+                  list("outline_width_mm" outWidth)
                   list("open_after" openAfter)
                 ))
                 if( action == 'save then
@@ -895,6 +1136,7 @@ procedure( _abcAsmPdfShowMainForm()
                     ?orientation orient
                     ?scaleMode sMode
                     ?scaleFactor sFac
+                    ?outlineWidthMm outWidth
                     ?openAfter openAfter
                     ?interactive t
                   )

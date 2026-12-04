@@ -4126,6 +4126,14 @@ class TestAssemblyPdfWiring(unittest.TestCase):
             "procedure( _abcAsmPdfSnapshotFilm(",
             "procedure( _abcAsmPdfApplyFilmSnapshot(",
             "procedure( _abcAsmPdfVerifyOutputFile(",
+            "procedure( _abcAsmPdfBuildTempOutline(",
+            "procedure( _abcAsmPdfCleanupTempOutline(",
+            "_abcAsmPdfTempOutlineLayer",
+            '"BOARD GEOMETRY/ABC_PDF_OUTLINE"',
+            '"BOARD GEOMETRY/CUTOUT"',
+            "FIELD outline_width",
+            '"outline_width_mm"',
+            "(outlineWidthMm 0.1)",
             'axlCmdRegister("abc_assembly_pdf"',
             "_abcRunInOutputDir(",
             "_abcBackupAndPlaceFile(",
@@ -4136,6 +4144,10 @@ class TestAssemblyPdfWiring(unittest.TestCase):
         ):
             self.assertIn(token, src, f"Missing expected token in tools/abc_assembly_pdf.il: {token}")
         self.assertNotIn("axlSaveDesign", src)
+
+        pkg_src = (REPO_ROOT / "tools" / "abc_production_package.il").read_text(encoding="utf-8")
+        self.assertIn('"outline_width_mm"', pkg_src)
+        self.assertIn("?outlineWidthMm", pkg_src)
 
 
 class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
@@ -4165,6 +4177,8 @@ class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
             report_path = tmp_dir / "asmpdf_report.txt"
             out_a4 = tmp_dir / "out_a4"
             out_top = tmp_dir / "out_top"
+            out_off = tmp_dir / "out_off"
+            out_cut = tmp_dir / "out_cut"
             out_cli = tmp_dir / "out_cli"
             out_nogui = tmp_dir / "out_nogui"
             sdart_decoy = tmp_dir / "sdart_decoy"
@@ -4173,18 +4187,26 @@ class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
             helper_il = tmp_dir / "test_asmpdf.il"
             helper_il.write_text(
                 f'''let( (p cwd0 cwd1 botMirBefore botMirAfter
-      r1 d1 r2 d2 rA4 dA4 rTop dTop
-      rInv1 rInv2 rInv3 rInv4 rInv5
+      topLayersBefore topLayersAfter botLayersBefore botLayersAfter
+      tmpExistsAfter1 tmpExistsAfterOff tmpExistsAfterCut
+      cutPath cutRes
+      r1 d1 r2 d2 rA4 dA4 rTop dTop rOff dOff rCut dCut
+      rInv1 rInv2 rInv3 rInv4 rInv5 rInv6
       rCli dCli rNogui dNogui rBadCli dBadCli)
   p = outfile("{_skill_quote(report_path.as_posix())}" "w")
   abcArtworkRun(?interactive nil)
   botMirBefore = axlGetParam("artwork:Assembly_bot")->mirrored
+  topLayersBefore = copy(axlGetParam("artwork:Assembly_top")->groupMembers)
+  botLayersBefore = copy(axlGetParam("artwork:Assembly_bot")->groupMembers)
   cwd0 = axlOSSlash(getWorkingDir())
 
-  ; 1. Default dual-side A3 Landscape, Scale 1.0, explicit PCBA number
+  ; 1. Default dual-side A3 Landscape, Scale 1.0, Outline 0.1 mm, explicit PCBA number
   r1 = abcAssemblyPdfRun(?pcbaNumber "PCBA-9901" ?interactive nil)
   d1 = abcGetLastResult("assembly_pdf")
   botMirAfter = axlGetParam("artwork:Assembly_bot")->mirrored
+  topLayersAfter = copy(axlGetParam("artwork:Assembly_top")->groupMembers)
+  botLayersAfter = copy(axlGetParam("artwork:Assembly_bot")->groupMembers)
+  tmpExistsAfter1 = if( axlIsLayer("BOARD GEOMETRY/ABC_PDF_OUTLINE") then t else nil )
   cwd1 = axlOSSlash(getWorkingDir())
   fprintf(p "DUAL\\t%L|%s|%s|%s|%L|%s|%s|%s|%.1f|%L|%L|%L\\n"
     r1 d1->status d1->stem
@@ -4192,6 +4214,12 @@ class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
     d1->details->mirroredBot d1->details->paperSize d1->details->orientation
     d1->details->scaleMode (if d1->details->scaleFactor then d1->details->scaleFactor else 0.0)
     botMirBefore botMirAfter (cwd0 == cwd1))
+  fprintf(p "OUTLINE_DEFAULT\\t%.2f|%d|%L|%L|%L\\n"
+    (if d1->details->outlineWidthMm then d1->details->outlineWidthMm else -1.0)
+    (if d1->details->outlineObjectCount then d1->details->outlineObjectCount else -1)
+    tmpExistsAfter1
+    (equal topLayersBefore topLayersAfter)
+    (equal botLayersBefore botLayersAfter))
 
   ; 2. Pass-2 idempotency (,1 backup)
   r2 = abcAssemblyPdfRun(?pcbaNumber "PCBA-9901" ?interactive nil)
@@ -4229,13 +4257,47 @@ class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
     dTop->details->mirroredBot
     (if dTop->details->scaleFactor then dTop->details->scaleFactor else 0.0))
 
+  ; 4b. Outline disabled (outlineWidthMm = 0.0)
+  rOff = abcAssemblyPdfRun(
+    ?pcbaNumber "OUTLINE_OFF"
+    ?outputDir "{_skill_quote(out_off.as_posix())}"
+    ?outlineWidthMm 0.0
+    ?interactive nil
+  )
+  dOff = abcGetLastResult("assembly_pdf")
+  tmpExistsAfterOff = if( axlIsLayer("BOARD GEOMETRY/ABC_PDF_OUTLINE") then t else nil )
+  fprintf(p "OUTLINE_OFF\\t%L|%s|%.2f|%d|%L\\n"
+    rOff dOff->status
+    (if dOff->details->outlineWidthMm then dOff->details->outlineWidthMm else -1.0)
+    (if dOff->details->outlineObjectCount then dOff->details->outlineObjectCount else -1)
+    tmpExistsAfterOff)
+
+  ; 4c. Synthetic BOARD GEOMETRY/CUTOUT shape included in stroked outline count
+  cutPath = axlPathStart(list(list(10.0 10.0) list(15.0 10.0) list(15.0 15.0) list(10.0 15.0) list(10.0 10.0)))
+  cutRes = axlDBCreateShape(cutPath nil "BOARD GEOMETRY/CUTOUT")
+  rCut = abcAssemblyPdfRun(
+    ?pcbaNumber "WITH_CUTOUT"
+    ?outputDir "{_skill_quote(out_cut.as_posix())}"
+    ?outlineWidthMm 0.15
+    ?interactive nil
+  )
+  dCut = abcGetLastResult("assembly_pdf")
+  tmpExistsAfterCut = if( axlIsLayer("BOARD GEOMETRY/ABC_PDF_OUTLINE") then t else nil )
+  fprintf(p "OUTLINE_CUTOUT\\t%L|%s|%.2f|%d|%L|%L\\n"
+    rCut dCut->status
+    (if dCut->details->outlineWidthMm then dCut->details->outlineWidthMm else -1.0)
+    (if dCut->details->outlineObjectCount then dCut->details->outlineObjectCount else -1)
+    tmpExistsAfterCut
+    (if cutRes && car(cutRes) then t else nil))
+
   ; 5. Invalid arguments
   rInv1 = abcAssemblyPdfRun(?paperSize "A5" ?interactive nil)
   rInv2 = abcAssemblyPdfRun(?orientation "diagonal" ?interactive nil)
   rInv3 = abcAssemblyPdfRun(?scaleMode "stretch" ?interactive nil)
   rInv4 = abcAssemblyPdfRun(?scaleMode "scale" ?scaleFactor 0.0 ?interactive nil)
   rInv5 = abcAssemblyPdfRun(?includeTop nil ?includeBot nil ?interactive nil)
-  fprintf(p "INVALID\\t%L,%L,%L,%L,%L\\n" rInv1 rInv2 rInv3 rInv4 rInv5)
+  rInv6 = abcAssemblyPdfRun(?outlineWidthMm -0.1 ?interactive nil)
+  fprintf(p "INVALID\\t%L,%L,%L,%L,%L,%L\\n" rInv1 rInv2 rInv3 rInv4 rInv5 rInv6)
 
   ; 6. CLI batch / nogui / badflag
   rCli = abcAssemblyPdfCmd("batch" "{_skill_quote(out_cli.as_posix())}" "CLI_PCBA")
@@ -4267,6 +4329,13 @@ class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
                 "t|ok|PCBA-9901|Assembly_top,Assembly_bot|t|A3|landscape|scale|1.0|nil|nil|t",
                 f"{kv}\n{diag}",
             )
+            out_def = kv.get("OUTLINE_DEFAULT", "").split("|")
+            self.assertEqual(len(out_def), 5, kv)
+            self.assertEqual(out_def[0], "0.10", kv)
+            base_outline_cnt = int(out_def[1])
+            self.assertGreaterEqual(base_outline_cnt, 1, f"Expected >= 1 stroked outline object: {kv}")
+            self.assertEqual(out_def[2:], ["nil", "t", "t"], f"Temp outline layer or film layers not cleanly restored: {kv}")
+
             pdf_dual = tmp_dir / "output" / "PCBA-9901_assembly.pdf"
             pdf_bak = tmp_dir / "output" / "PCBA-9901_assembly.pdf,1"
             self.assertTrue(pdf_dual.is_file(), diag)
@@ -4288,7 +4357,17 @@ class TestAllegroAssemblyPdfFixtures(unittest.TestCase):
             self.assertTrue(pdf_top.is_file(), diag)
             self.assertEqual(_pdf_page_count(pdf_top), 1)
 
-            self.assertEqual(kv.get("INVALID"), "nil,nil,nil,nil,nil", kv)
+            self.assertEqual(kv.get("OUTLINE_OFF"), "t|ok|0.00|0|nil", kv)
+            self.assertTrue((out_off / "OUTLINE_OFF_assembly.pdf").is_file(), diag)
+
+            out_cut_parts = kv.get("OUTLINE_CUTOUT", "").split("|")
+            self.assertEqual(len(out_cut_parts), 6, kv)
+            self.assertEqual(out_cut_parts[:3], ["t", "ok", "0.15"], kv)
+            self.assertGreater(int(out_cut_parts[3]), base_outline_cnt, f"Cutout shape should increase outlineObjectCount: {kv}")
+            self.assertEqual(out_cut_parts[4:], ["nil", "t"], kv)
+            self.assertTrue((out_cut / "WITH_CUTOUT_assembly.pdf").is_file(), diag)
+
+            self.assertEqual(kv.get("INVALID"), "nil,nil,nil,nil,nil,nil", kv)
             cli_parts = kv.get("CLI", "").split("|")
             self.assertEqual(cli_parts[:3], ["t", "ok", "CLI_PCBA"], kv)
             self.assertEqual(cli_parts[3:5], ["t", "ok"], kv)
