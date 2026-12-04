@@ -2083,6 +2083,8 @@ class TestArtworkGeneratorWiring(unittest.TestCase):
         self.assertIn("FIELD output_dir", il_text)
         self.assertIn("axlDMDirectoryBrowse", il_text)
         self.assertIn('_abcRecordLastResult("artwork_gen"', il_text)
+        self.assertIn("_abcArtGenStageNcParam", il_text)
+        self.assertIn("_abcArtGenHasSlotLegendFilm", il_text)
 
 
 class TestNcGeneratorWiring(unittest.TestCase):
@@ -4459,6 +4461,7 @@ class TestAllegroProductionPackageFixtures(unittest.TestCase):
             helper_il = tmp_dir / "test_prodpkg.il"
             out_named = tmp_dir / "rel_named"
             out_empty = tmp_dir / "rel_empty"
+            out_manual_art = tmp_dir / "manual_art"
 
             override_lines = []
             for fp_name, pnp_type in overrides.get("by_footprint", {}).items():
@@ -4558,6 +4561,11 @@ let( (p brdDir relCheck resStop rStop stepsStop resNamed rNamed resEmpty rEmpty
     (if (and rNamed rNamed->status) then rNamed->status else "none")
     (if (and rNamed rNamed->generatedFiles) then length(rNamed->generatedFiles) else 0))
 
+  ; 3b. Manual artwork run into 1-level-deep folder for full parity comparison
+  _abcEnsureDir("{_skill_quote(out_manual_art.as_posix())}")
+  _abcCopyFile("{_skill_quote((out_named / "gerbers" / "art_param.txt").as_posix())}" "{_skill_quote((out_manual_art / "art_param.txt").as_posix())}")
+  abcArtworkGenRun(?prefix "PCB100" ?outputDir "{_skill_quote(out_manual_art.as_posix())}" ?interactive nil)
+
   ; 4. Empty prefix run (pcbSn="" and pcbaSn="")
   resEmpty = abcProductionPackageRun(
     ?outputDir "{_skill_quote(out_empty.as_posix())}"
@@ -4610,9 +4618,46 @@ let( (p brdDir relCheck resStop rStop stepsStop resNamed rNamed resEmpty rEmpty
             self.assertTrue(kv.get("NAMED_RES", "").startswith("t|"), f"{kv}\n{diag}")
             self.assertTrue((out_named / "PCBA200_assembly.pdf").is_file(), diag)
             self.assertTrue((out_named / "gerbers" / "art_param.txt").is_file(), diag)
+            self.assertFalse((out_named / "gerbers" / "nc_param.txt").exists(), "Staged nc_param.txt left in gerbers/")
             self.assertTrue(list((out_named / "gerbers").glob("PCB100_*.art")), diag)
             self.assertTrue(list((out_named / "gerbers" / "z-ctrl").glob("PCB100_Z-CTRL_*.art")), diag)
             self.assertFalse(list((out_named / "gerbers").glob("PCB100_Z-CTRL_*.art")), diag)
+
+            # Verify full Gerber parity between nested Production Package gerbers/ and manual 1-level-deep run,
+            # and verify NCLEGEND-SLOTS-* contains slot flashes inside the board outline (not legend-only).
+            def _norm_gerber(path: pathlib.Path) -> str:
+                return "\n".join(
+                    ln for ln in path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if not ln.startswith("G04 Origin Date:")
+                )
+
+            pkg_arts = sorted((out_named / "gerbers").glob("PCB100_*.art"))
+            self.assertTrue(pkg_arts, diag)
+            for pkg_art in pkg_arts:
+                man_art = out_manual_art / pkg_art.name
+                self.assertTrue(man_art.is_file(), f"Missing manual counterpart for {pkg_art.name}")
+                self.assertEqual(
+                    _norm_gerber(pkg_art),
+                    _norm_gerber(man_art),
+                    f"Gerber mismatch between production package and manual artwork for {pkg_art.name}",
+                )
+
+            slot_arts = list((out_named / "gerbers").glob("PCB100_NCLEGEND-SLOTS-*.art"))
+            self.assertTrue(slot_arts, f"Expected NCLEGEND-SLOTS-*.art in {out_named / 'gerbers'}")
+            for slot_art in slot_arts:
+                cur_x = 0.0
+                in_board_draws = 0
+                for ln in slot_art.read_text(encoding="utf-8", errors="replace").splitlines():
+                    mx = re.search(r"X(-?\d+)", ln)
+                    if mx:
+                        cur_x = int(mx.group(1)) / 1e5
+                    if (ln.endswith("D01*") or ln.endswith("D03*")) and cur_x < 122.0:
+                        in_board_draws += 1
+                self.assertGreater(
+                    in_board_draws,
+                    0,
+                    f"{slot_art.name} has zero draws inside board outline (slots missing, legend-only)",
+                )
             nc_params = _parse_nc_param(out_named / "drill" / "nc_param.txt")
             self.assertEqual(nc_params.get("INTEGER-PLACES"), "4", nc_params)
             self.assertEqual(nc_params.get("DECIMAL-PLACES"), "3", nc_params)

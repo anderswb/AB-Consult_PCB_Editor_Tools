@@ -170,6 +170,60 @@ procedure( _abcArtGenFinalizeStash(stashedTargets)
   )
 )
 
+procedure( _abcArtGenHasSlotLegendFilm(films)
+  let( (found f)
+    found = nil
+    foreach( f films
+      when( stringp(f) && pcreMatchp("^NCLEGEND-SLOTS" upperCase(_abcTrim(f)))
+        found = t
+      )
+    )
+    found
+  )
+)
+
+procedure( _abcArtGenStageNcParam(outDir brdDir films)
+  let( (outNcParam brdNcParam defaultOutNcParam srcPath port ok)
+    outNcParam = _abcJoinPath(outDir "nc_param.txt")
+    if( isFile(outNcParam) then
+      nil
+    else
+      brdNcParam = _abcJoinPath(brdDir "nc_param.txt")
+      defaultOutNcParam = _abcJoinPath(_abcJoinPath(brdDir "output") "nc_param.txt")
+      srcPath = cond(
+        (isFile(brdNcParam) brdNcParam)
+        (isFile(defaultOutNcParam) defaultOutNcParam)
+        (t nil)
+      )
+      cond(
+        (srcPath
+          if( _abcCopyFile(srcPath outNcParam) then outNcParam else nil )
+        )
+        (_abcArtGenHasSlotLegendFilm(films)
+          port = outfile(outNcParam "w")
+          if( !port then
+            nil
+          else
+            ok = unwindProtect(
+              progn(
+                fprintf(port "DRILLING               LAYER-PAIR\n")
+                fprintf(port "SEPARATE_SLOT          YES\n")
+                t
+              )
+              when( port
+                close(port)
+                port = nil
+              )
+            )
+            if( ok && isFile(outNcParam) then outNcParam else nil )
+          )
+        )
+        (t nil)
+      )
+    )
+  )
+)
+
 ;-----------------------------------------------------------------------------
 ; Core Artwork Generator Runner (Decoupled Headless + Interactive API)
 ;-----------------------------------------------------------------------------
@@ -180,7 +234,7 @@ procedure( abcArtworkGenRun(@key (outputDir nil) (prefix nil) (zctrlSubdir nil) 
         filmsOk paramOk failReasons
         msg popupMsg filmArgs cmdFmt batchRes
         suffix targetFiles stashedTargets origArtPrefix needTempRename effectivePropPrefix
-        propChanged addRes statusOk hasWarnings logHint
+        propChanged addRes statusOk hasWarnings logHint stagedNcParam
         generatedFiles generatedFullPaths missingFiles emptyFiles
         f fn srcFile artFile zctrlDir errors warnings errMsg warnMsg ok finished)
 
@@ -303,9 +357,11 @@ procedure( abcArtworkGenRun(@key (outputDir nil) (prefix nil) (zctrlSubdir nil) 
                 filmArgs = mapcar(lambda((fname) sprintf(nil "-f \"%s\"" _abcEscapePercent(fname))) films)
                 cmdFmt = strcat("artwork -$ " buildString(filmArgs " ") " %s")
                 finished = nil
+                stagedNcParam = nil
 
                 unwindProtect(
                   progn(
+                    stagedNcParam = _abcArtGenStageNcParam(outDir brdDir films)
                     if( propChanged then
                       if( effectivePropPrefix then
                         addRes = axlDBAddProp(design list("ARTWORK_PREFIX" effectivePropPrefix))
@@ -379,6 +435,9 @@ procedure( abcArtworkGenRun(@key (outputDir nil) (prefix nil) (zctrlSubdir nil) 
                     finished = t
                   )
                   progn(
+                    when( stagedNcParam
+                      _abcRemoveFileSafe(stagedNcParam)
+                    )
                     when( needTempRename
                       foreach( f films
                         _abcRemoveFileSafe(_abcJoinPath(outDir strcat("__abc_art_tmp__" f suffix ".art")))
